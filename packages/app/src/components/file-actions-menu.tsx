@@ -7,6 +7,7 @@ import CopyPlus from "lucide-react-native/icons/copy-plus";
 import Download from "lucide-react-native/icons/download";
 import ExternalLink from "lucide-react-native/icons/external-link";
 import FilePlus from "lucide-react-native/icons/file-plus";
+import FileMinus from "lucide-react-native/icons/file-minus";
 import FileText from "lucide-react-native/icons/file-text";
 import FolderMinus from "lucide-react-native/icons/folder-minus";
 import FolderOpen from "lucide-react-native/icons/folder-open";
@@ -68,6 +69,7 @@ interface FileActionsContextMenuContentProps {
   onRename?: () => void;
   onDuplicate?: () => void;
   onRevert?: () => void;
+  onSetStaged?: (staged: boolean) => void;
   onDelete?: () => void;
   testIDPrefix?: string;
 }
@@ -96,6 +98,7 @@ export function FileActionsContextMenuContent({
   onRename,
   onDuplicate,
   onRevert,
+  onSetStaged,
   onDelete,
   testIDPrefix,
 }: FileActionsContextMenuContentProps): ReactElement | null {
@@ -228,6 +231,7 @@ export function FileActionsContextMenuContent({
             onSelect: onDuplicate,
           }
         : null,
+      ...stagingActions(onSetStaged, t),
       onRevert
         ? {
             key: "revert",
@@ -275,6 +279,7 @@ export function FileActionsContextMenuContent({
     onReveal,
     onRevealInFiles,
     onRevert,
+    onSetStaged,
     revealTargetName,
     t,
     testIDPrefix,
@@ -297,6 +302,29 @@ export function FileActionsContextMenuContent({
       ))}
     </ContextMenuContent>
   );
+}
+
+function stagingActions(
+  setStaged: ((staged: boolean) => void) | undefined,
+  t: (key: string) => string,
+): FileAction[] {
+  if (!setStaged) return [];
+  return [
+    {
+      key: "stage",
+      group: "manage",
+      label: t("workspace.fileActions.stage"),
+      icon: FilePlus,
+      onSelect: () => setStaged(true),
+    },
+    {
+      key: "unstage",
+      group: "manage",
+      label: t("workspace.fileActions.unstage"),
+      icon: FileMinus,
+      onSelect: () => setStaged(false),
+    },
+  ];
 }
 
 function FileActionMenuItem({ action }: { action: FileAction }): ReactElement {

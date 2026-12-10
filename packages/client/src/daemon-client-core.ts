@@ -6519,6 +6519,12 @@ export class DaemonClientCore {
     });
   }
 
+  async checkoutSetStaged(cwd: string, input: { paths: string[]; staged: boolean }) {
+    return this.sendNamespacedCorrelatedSessionRequest<"checkout.staging.update.response">({
+      message: { type: "checkout.staging.update.request", cwd, ...input },
+    });
+  }
+
   private assertUploadTransportConnected(uploadTransport: DaemonTransport | null): void {
     if (this.transport !== uploadTransport || this.connectionState.status !== "connected") {
       throw new DaemonConnectionError("Connection changed during file upload");

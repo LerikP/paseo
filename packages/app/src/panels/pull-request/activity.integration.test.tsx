@@ -56,7 +56,7 @@ function Discovery({ active, workspaceActive }: { active: boolean; workspaceActi
     serverId,
     cwd,
     workspaceActive,
-    isGit: true,
+    canReview: true,
     layoutMode: "single-pane",
     explorerOpen: active,
   });

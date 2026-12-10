@@ -15,14 +15,14 @@ export function useWorkspacePullRequestDiscovery(input: {
   serverId: string;
   cwd: string | null;
   workspaceActive: boolean;
-  isGit: boolean;
+  canReview: boolean;
   layoutMode: "compact" | "single-pane" | "split-panes";
   explorerOpen: boolean;
 }): boolean {
   const settledExplorerActive = useIsMobilePanelActive("file-explorer");
   const enabled = shouldDiscoverPullRequest({
     workspaceActive: input.workspaceActive,
-    isGit: input.isGit,
+    canReview: input.canReview,
     splitLayout: input.layoutMode === "split-panes",
     explorerActive: input.layoutMode === "compact" ? settledExplorerActive : input.explorerOpen,
   });

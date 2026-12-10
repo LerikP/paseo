@@ -11,6 +11,7 @@ import {
 } from "@/review";
 import { useSessionStore } from "@/stores/session-store";
 import { diffEntryHeaders } from "./diff-snapshot";
+import { supportsCheckoutOperation } from "./checkout-capabilities";
 import { useCheckoutDiffQuery } from "@/git/use-diff-query";
 import { useCheckoutStatusQuery } from "@/git/use-status-query";
 import { useWorkingDiffComparison } from "@/git/working-diff-comparison";
@@ -23,6 +24,22 @@ interface UseWorkingDiffOptions {
   enabled: boolean;
   queryScope?: string;
   presentation?: string;
+}
+
+function comparisonRefs(
+  status: ReturnType<typeof useCheckoutStatusQuery>["status"],
+  modernDiff: boolean,
+) {
+  if (!status?.isGit)
+    return {
+      baseRef: status?.vcs?.status?.baseRef,
+      currentBranchName: status?.vcs?.status?.branch ?? null,
+    };
+  // COMPAT(diffSubscription): added in v0.15.0, remove after 2027-05-06.
+  return {
+    baseRef: (modernDiff ? status.comparisonBaseRef : status.baseRef) ?? undefined,
+    currentBranchName: status.currentBranch === "HEAD" ? null : status.currentBranch,
+  };
 }
 
 export function useWorkingDiff({
@@ -40,19 +57,16 @@ export function useWorkingDiff({
     isError: isStatusError,
     error: statusError,
   } = useCheckoutStatusQuery({ serverId, cwd });
-  const gitStatus = status && status.isGit ? status : null;
-  const isGit = Boolean(gitStatus);
-  const notGit = status !== null && !status.isGit && !status.error;
+  const isGit = status?.isGit === true;
+  const supportsDiff = supportsCheckoutOperation(status, "diff");
+  const notGit = status !== null && !supportsDiff && !status.error;
   const statusErrorMessage =
     status?.error?.message ??
     (isStatusError && statusError instanceof Error ? statusError.message : null);
   const modernDiff = useSessionStore(
     (state) => state.sessions[serverId]?.serverInfo?.features?.diffSubscription === true,
   );
-  // COMPAT(diffSubscription): added in v0.15.0, remove after 2027-05-06.
-  const baseRef = (modernDiff ? gitStatus?.comparisonBaseRef : gitStatus?.baseRef) ?? undefined;
-  const currentBranchName =
-    gitStatus?.currentBranch && gitStatus.currentBranch !== "HEAD" ? gitStatus.currentBranch : null;
+  const { baseRef, currentBranchName } = comparisonRefs(status, modernDiff);
 
   const { comparison: diffMode, selectComparison } = useWorkingDiffComparison({
     serverId,
@@ -75,7 +89,7 @@ export function useWorkingDiff({
     mode: diffMode,
     baseRef,
     ignoreWhitespace,
-    enabled: enabled && isGit,
+    enabled: enabled && supportsDiff,
     queryScope,
   });
   const treeFiles = useMemo(() => (entries ? diffEntryHeaders(entries) : files), [entries, files]);
@@ -111,6 +125,9 @@ export function useWorkingDiff({
     status,
     isStatusLoading,
     isGit,
+    supportsDiff,
+    showDiffBody:
+      supportsDiff || !supportsCheckoutOperation(status, "history") || Boolean(statusErrorMessage),
     notGit,
     statusErrorMessage,
     baseRef,

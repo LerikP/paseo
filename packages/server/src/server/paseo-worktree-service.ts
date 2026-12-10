@@ -1,11 +1,12 @@
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import type { PluginLifecycle } from "./plugins/lifecycle/index.js";
 import type { PluginWorktreeManagerRuntime } from "./plugins/runtime.js";
-import { stat } from "node:fs/promises";
+import { removeProviderWorktree } from "./checkout/provider-worktree.js";
+import { realpath, stat } from "node:fs/promises";
 import { resolve } from "node:path";
 
 import type { WorkspaceGitService } from "./workspace-git-service.js";
-import { getRealpathAwareRelativePath } from "../utils/path.js";
+import { getRealpathAwareRelativePath, isPathInsideRoot } from "../utils/path.js";
 import type { PersistedWorkspaceRecord } from "./workspace-registry.js";
 import type { WorkspaceProvisioningService } from "./session/workspace-provisioning/workspace-provisioning-service.js";
 import {
@@ -101,6 +102,12 @@ async function createPaseoWorktreeWithPriority(
     if (!(await isDirectory(workspaceCwd))) {
       throw new Error(`Selected project directory is missing from the worktree: ${workspaceCwd}`);
     }
+    if (
+      createdWorktree.vcs &&
+      !isPathInsideRoot(createdWorktree.vcs.root, await realpath(workspaceCwd))
+    ) {
+      throw new Error(`Selected project directory is outside the worktree: ${workspaceCwd}`);
+    }
 
     if (createdWorktree.created) {
       await seedPaseoConfigFile({
@@ -115,6 +122,7 @@ async function createPaseoWorktreeWithPriority(
       repoRoot: createdWorktree.repoRoot,
       cwd: workspaceCwd,
       worktreeRoot: createdWorktree.worktree.worktreePath,
+      vcs: createdWorktree.vcs,
       branch: createdWorktree.worktree.branchName || null,
       baseBranch: createdWorktree.worktree.comparisonBaseRef,
       worktreeManagerPluginId: createdWorktree.worktree.worktreeManagerPluginId ?? null,
@@ -137,6 +145,19 @@ async function createPaseoWorktreeWithPriority(
     };
   } catch (error) {
     if (!createdWorktree.created) {
+      throw error;
+    }
+    if (createdWorktree.vcs) {
+      await removeProviderWorktree({
+        vcs: createdWorktree.vcs,
+        path: createdWorktree.worktree.worktreePath,
+        source: createdWorktree.repoRoot,
+        reason: "rollback",
+        force: true,
+        untrusted: Boolean(createdWorktree.untrustedSource),
+        managers: deps.worktreeManagers,
+        resolveProvider: (cwd) => deps.workspaceGitService.resolveVcsProvider(cwd),
+      });
       throw error;
     }
     return rollbackCreatedPaseoWorktree(
@@ -170,7 +191,10 @@ async function planWorkspaceCwdForWorktree(
 ): Promise<{ inputCwd: string; relativeWorkspaceCwd: string; sourceCheckout: string }> {
   const normalizedInputCwd = resolve(inputCwd);
   const sourceCheckout = await workspaceGitService.getCheckout(normalizedInputCwd);
-  const sourceWorktreePath = sourceCheckout.worktreeRoot ?? normalizedInputCwd;
+  const sourceWorktreePath =
+    (!sourceCheckout.isGit && sourceCheckout.vcs?.root) ||
+    sourceCheckout.worktreeRoot ||
+    normalizedInputCwd;
   const relativeWorkspaceCwd = getRealpathAwareRelativePath(sourceWorktreePath, normalizedInputCwd);
   if (relativeWorkspaceCwd === null) {
     throw new Error(`Workspace cwd is outside its source worktree: ${normalizedInputCwd}`);

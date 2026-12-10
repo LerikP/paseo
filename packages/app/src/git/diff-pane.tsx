@@ -1,3 +1,5 @@
+import { canQueryCheckoutForge, supportsCheckoutOperation } from "./checkout-capabilities";
+import { useSetStagedAction } from "./use-checkout-staging";
 import type { DiffFileHeader } from "@/git/diff-snapshot";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { floatingActionsClearance } from "@/components/ui/floating-action-button";
@@ -128,7 +130,9 @@ function useDiscardChangesAction({
   serverId,
   cwd,
   diffMode,
+  canDiscard,
 }: {
+  canDiscard: boolean;
   serverId: string;
   cwd: string;
   diffMode: "uncommitted" | "base" | "all";
@@ -172,7 +176,9 @@ function useDiscardChangesAction({
     },
     [discardPath],
   );
-  return discardSupported && diffMode === "uncommitted" ? handleDiscardPath : undefined;
+  return canDiscard && discardSupported && diffMode === "uncommitted"
+    ? handleDiscardPath
+    : undefined;
 }
 
 interface ChangesSurfaceProps {
@@ -469,6 +475,8 @@ interface ChangesPullRequestLinkModel extends Pick<PrHint, "forge" | "number" | 
 }
 
 interface ChangesRepositoryToolbarModel {
+  canSwitchBranch: boolean;
+  isGit: boolean;
   baseRef: string | null;
   hasRemote: boolean;
   isWorktree: boolean;
@@ -498,6 +506,8 @@ interface ChangesHeaderProps {
 }
 
 interface BuildChangesHeaderModelInput {
+  canSwitchBranch: boolean;
+  isGit: boolean;
   baseRef: string | null;
   hasRemote: boolean;
   isWorktree: boolean;
@@ -528,6 +538,8 @@ function buildChangesHeaderModel(input: BuildChangesHeaderModelInput): {
       hasRemote: input.hasRemote,
       isWorktree: input.isWorktree,
       branchName: input.branchName,
+      canSwitchBranch: input.canSwitchBranch,
+      isGit: input.isGit,
       cwd: input.cwd,
       gitActions: input.compact ? input.gitActions : null,
       pullRequest: input.pullRequest
@@ -663,7 +675,8 @@ function ChangesRepositoryToolbar({
           serverId={model.serverId}
           workspaceId={model.workspaceId ?? model.cwd}
           workspaceDirectory={model.cwd}
-          isGitCheckout
+          canSwitchBranch={model.canSwitchBranch}
+          isGitCheckout={model.isGit}
           testID="changes-branch-switcher"
         />
         {model.baseRef && model.isWorktree ? (
@@ -1412,6 +1425,7 @@ function ChangesBody({
 }
 
 function ChangesCommits({
+  status,
   presentation,
   serverId,
   cwd,
@@ -1419,19 +1433,20 @@ function ChangesCommits({
   onCommitPress,
   onCollapsedChange,
 }: {
+  status: CheckoutStatusPayload | null;
   presentation: ChangesPresentation;
   serverId: string;
   cwd: string;
   collapsed: boolean;
-  onCommitPress: (sha: string) => void;
+  onCommitPress?: (sha: string) => void;
   onCollapsedChange: (collapsed: boolean) => void;
 }) {
-  if (presentation === "diff") return null;
+  if (presentation === "diff" || !supportsCheckoutOperation(status, "history")) return null;
   return (
     <CommitsSection
       serverId={serverId}
       cwd={cwd}
-      onCommitPress={onCommitPress}
+      onCommitPress={supportsCheckoutOperation(status, "commitFile") ? onCommitPress : undefined}
       collapsed={collapsed}
       onCollapsedChange={onCollapsedChange}
     />
@@ -1636,7 +1651,8 @@ export function ChangesSurface({
   const {
     status,
     isStatusLoading,
-    isGit,
+    supportsDiff,
+    showDiffBody,
     notGit,
     statusErrorMessage,
     baseRef,
@@ -1677,7 +1693,7 @@ export function ChangesSurface({
   } = useCheckoutPrStatusQuery({
     serverId,
     cwd,
-    enabled: isGit,
+    enabled: canQueryCheckoutForge(status),
   });
   const forgeProvidersSupported = useSessionStore(
     (s) => s.sessions[serverId]?.serverInfo?.features?.forgeProviders === true,
@@ -1733,7 +1749,13 @@ export function ChangesSurface({
     },
     [client, cwd, t, toast],
   );
-  const onRevertPath = useDiscardChangesAction({ serverId, cwd, diffMode });
+  const onRevertPath = useDiscardChangesAction({
+    serverId,
+    cwd,
+    diffMode,
+    canDiscard: supportsCheckoutOperation(status, "discard"),
+  });
+  const onSetStaged = useSetStagedAction(serverId, cwd, status, diffMode === "uncommitted");
   const { pendingFocusRequest, handleSelectTreeFile, onFocusConsumed } = useDiffDocumentFocusState({
     focusPath,
     focusRequestId,
@@ -1761,6 +1783,7 @@ export function ChangesSurface({
       onDownload: fileActions.download,
       onDuplicate: fsEntryDuplicateEnabled ? handleDuplicatePath : undefined,
       onRevert: onRevertPath,
+      onSetStaged,
     }),
     [
       reviewActions,
@@ -1776,6 +1799,7 @@ export function ChangesSurface({
       handleDuplicatePath,
       fsEntryDuplicateEnabled,
       onRevertPath,
+      onSetStaged,
     ],
   );
 
@@ -1942,6 +1966,10 @@ export function ChangesSurface({
         hasRemote: status?.isGit === true && status.hasRemote,
         isWorktree: isManagedWorktree(status),
         branchName: currentBranchName,
+        isGit: status?.isGit === true,
+        canSwitchBranch:
+          supportsCheckoutOperation(status, "branches") &&
+          supportsCheckoutOperation(status, "switchBranch"),
         committedDescription: committedDiffDescription,
         compact: isMobile,
         cwd,
@@ -1986,7 +2014,7 @@ export function ChangesSurface({
       }}
       style={styles.container}
     >
-      {isGit ? (
+      {supportsDiff ? (
         <ChangesHeader
           compact={isMobile}
           repository={changesHeaderModel.repository}
@@ -2003,12 +2031,14 @@ export function ChangesSurface({
 
       {prErrorMessage ? <Text style={styles.actionErrorText}>{prErrorMessage}</Text> : null}
 
-      <View style={styles.diffContainer}>
-        {bodyContent}
-        {showJumpToFile ? (
-          <JumpToFile files={files} mode={workingMode} onSelectFile={handleSelectTreeFile} />
-        ) : null}
-      </View>
+      {showDiffBody && (
+        <View style={styles.diffContainer}>
+          {bodyContent}
+          {showJumpToFile ? (
+            <JumpToFile files={files} mode={workingMode} onSelectFile={handleSelectTreeFile} />
+          ) : null}
+        </View>
+      )}
 
       <ReviewCommentSheet
         enabled={isActive}
@@ -2018,6 +2048,7 @@ export function ChangesSurface({
       />
 
       <ChangesCommits
+        status={status}
         presentation={presentation}
         serverId={serverId}
         cwd={cwd}

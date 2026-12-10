@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CommitsSection } from "./commits-section";
+import { CommitRow } from "./commit-row";
 
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 34, left: 0 }),
@@ -21,9 +22,16 @@ vi.mock("@/git/themed-chevron", () => ({
   chevronColorMapping: () => ({}),
 }));
 
-vi.mock("./commit-row", () => ({
-  CommitRow: () => null,
-}));
+const SAMPLE_COMMIT = {
+  sha: "rev",
+  shortSha: "r",
+  subject: "Workspace revision",
+  authorDate: "2026-01-08",
+  authorName: "Tester",
+  isOnBase: false,
+  isOnRemote: false,
+  files: [],
+};
 
 let root: Root | null = null;
 
@@ -49,6 +57,12 @@ afterEach(() => {
 });
 
 describe("CommitsSection", () => {
+  it("shows a revision as text when the provider cannot open its patch", () => {
+    act(() => root?.render(<CommitRow commit={SAMPLE_COMMIT} isFirst isLast />));
+    const row = document.querySelector('[data-testid="commit-row-r"]');
+    expect(row?.textContent).toContain("Workspace revision");
+    expect(row?.getAttribute("role")).not.toBe("button");
+  });
   it.each([true, false])(
     "keeps its bottom edge above the device safe area (collapsed: %s)",
     (collapsed) => {

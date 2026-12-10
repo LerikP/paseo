@@ -55,6 +55,7 @@ interface CreateDirectoryWorkspaceContext {
 }
 
 export interface CreateWorktreeWorkspaceInput {
+  vcs?: PersistedWorkspaceRecord["vcs"];
   sourceCwd: string;
   projectId?: string;
   workspaceId?: string;
@@ -345,6 +346,7 @@ export function createWorkspaceProvisioningService(deps: {
         baseBranch: input.baseBranch,
         mainRepoRoot: repoRoot,
       }),
+      ...(input.vcs && { vcs: input.vcs }),
       worktreeManagerPluginId: input.worktreeManagerPluginId ?? null,
       title: input.title,
       metadata: input.metadata,
@@ -393,7 +395,7 @@ export function createWorkspaceProvisioningService(deps: {
     const checkout = await workspaceGitService.getCheckout(input.repoRoot);
     const project = await projectRegistry.getOrCreateActiveByRoot({
       rootPath: input.repoRoot,
-      kind: "git",
+      kind: checkout.isGit ? "git" : "non_git",
       displayName: basename(input.repoRoot) || input.repoRoot,
       projectKey: deriveProjectKey({
         rootPath: input.repoRoot,

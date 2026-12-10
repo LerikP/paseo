@@ -27,6 +27,7 @@ import type {
   PluginWorktreeRestoreRequest,
   TunnelProviderRegistration,
   WorktreeManagerRegistration,
+  VcsProviderRegistration,
 } from "@getpaseo/plugin/server";
 import { randomUUID } from "node:crypto";
 import { assertPluginWireValue } from "@getpaseo/protocol/binary-frames/index";
@@ -140,6 +141,7 @@ export function createPluginWorker(options: {
     }
   >();
   let worktreeManager: WorktreeManagerRegistration | null = null;
+  let vcsProvider: VcsProviderRegistration | null = null;
   const worktreeRequests = new Map<string, AbortController>();
   let readySent = false;
   const providerConnections = new Map<
@@ -608,6 +610,17 @@ export function createPluginWorker(options: {
       registerProvider,
       registerUsageSource,
       registerWorktreeManager,
+      registerVcsProvider(provider) {
+        if (readySent) throw new Error("Register the VCS provider during plugin setup");
+        if (vcsProvider) throw new Error("A VCS provider is already registered");
+        if (typeof provider.detect !== "function") throw new Error("VCS provider requires detect");
+        vcsProvider = provider;
+        return {
+          changed(root) {
+            if (!stopping) send({ type: "vcs.changed", root });
+          },
+        };
+      },
       registerTunnelProvider,
       registerSettings,
       notifications,
@@ -640,6 +653,7 @@ export function createPluginWorker(options: {
       subscriptions: subscriptions.catalog(),
       hooks: hooks.catalog(),
       worktreeManager: worktreeManagerCapabilities(),
+      hasVcsProvider: vcsProvider !== null,
       tunnelProviders: tunnelProviderCatalog(),
       providers: [...providers.values()]
         .sort((left, right) => left.id.localeCompare(right.id))
@@ -717,6 +731,7 @@ export function createPluginWorker(options: {
       message.type === "provider.installation.update" ||
       message.type === "provider.catalog_key" ||
       message.type === "usage.fetch" ||
+      message.type === "vcs.invoke" ||
       message.type === "usage.discover" ||
       message.type === "worktree.create" ||
       message.type === "worktree.remove" ||
@@ -920,7 +935,10 @@ export function createPluginWorker(options: {
       void shutdown();
       return;
     }
-    const message = parsed.data;
+    dispatchRequest(parsed.data);
+  }
+
+  function dispatchRequest(message: PluginProcessRequest): void {
     if (message.type === "initialize") {
       void initialize(message).catch(async (error) => {
         send({ type: "fatal", error: describeError(error) });
@@ -941,6 +959,14 @@ export function createPluginWorker(options: {
       return;
     }
     if (handleToolMessage(message)) return;
+    if (message.type === "vcs.invoke") {
+      void invokeVcs(message).then(
+        (output) => send({ type: "result", requestId: message.requestId, output }),
+        (error) =>
+          send({ type: "error", requestId: message.requestId, error: describeError(error) }),
+      );
+      return;
+    }
     if (handleProviderQueryMessage(message)) return;
     if (message.type === "usage.fetch" || message.type === "usage.discover") {
       handleUsageRequest(message);
@@ -962,6 +988,72 @@ export function createPluginWorker(options: {
     }
     if (message.type === "invoke") invoke(message);
     else handleSubscriptionMessage(message);
+  }
+
+  async function invokeVcs({
+    cwd,
+    request,
+  }: Extract<PluginProcessRequest, { type: "vcs.invoke" }>) {
+    if (!vcsProvider) throw new Error("No VCS provider registered");
+    const provider = vcsProvider;
+    function method<K extends keyof VcsProviderRegistration>(
+      key: K,
+    ): NonNullable<VcsProviderRegistration[K]> {
+      const handler = provider[key];
+      if (!handler) throw new Error(`VCS provider does not support ${key}`);
+      return handler;
+    }
+    switch (request.operation) {
+      case "discard":
+        await method("discard").call(provider, cwd, request.paths);
+        return null;
+      case "setStaged":
+        await method("setStaged").call(provider, cwd, request.paths, request.staged);
+        return null;
+      case "commit":
+        await method("commit").call(provider, cwd, request.options);
+        return null;
+      case "pull":
+      case "push":
+        await method(request.operation).call(provider, cwd);
+        return null;
+      case "switchBranch":
+        return method("switchBranch").call(provider, cwd, request.branch);
+      case "renameBranch":
+        return method("renameBranch").call(provider, cwd, request.branch);
+      case "commitFile":
+        return method("commitFile").call(provider, cwd, request.revision, request.path);
+      case "diff":
+        return method("diff").call(provider, cwd, request.comparison);
+      case "detect": {
+        const checkout = await provider.detect(cwd);
+        if (!checkout) return null;
+        const operations = [
+          "status",
+          "history",
+          "branches",
+          "diff",
+          "commit",
+          "push",
+          "pull",
+          "switchBranch",
+          "renameBranch",
+          "commitFile",
+          "discard",
+          "setStaged",
+        ] as const;
+        return {
+          ...checkout,
+          capabilities: operations.filter((key) => typeof provider[key] === "function"),
+        };
+      }
+      case "status":
+        return (await vcsProvider.status?.(cwd)) ?? null;
+      case "history":
+        return method("history").call(provider, cwd);
+      case "branches":
+        return method("branches").call(provider, cwd, request.options);
+    }
   }
 
   function invoke(message: Extract<PluginProcessRequest, { type: "invoke" }>): void {

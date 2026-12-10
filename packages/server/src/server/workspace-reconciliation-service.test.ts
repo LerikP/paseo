@@ -1073,6 +1073,66 @@ describe("WorkspaceReconciliationService", () => {
     });
   });
 
+  test("retains a provider checkout through a missing mount and provider restart", async () => {
+    const root = "/project";
+    const cwd = root + "/mounted";
+    const { projects, workspaces, projectRegistry, workspaceRegistry } = createTestRegistries();
+    projects.set(
+      "p1",
+      createPersistedProjectRecord({
+        projectId: "p1",
+        rootPath: root,
+        projectKey: canonicalLocalProjectKey(root),
+        kind: "non_git",
+        displayName: "project",
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      }),
+    );
+    const vcs = { providerId: "sample", root: cwd, capabilities: ["status"] };
+    workspaces.set(
+      "w1",
+      createPersistedWorkspaceRecord({
+        workspaceId: "w1",
+        projectId: "p1",
+        cwd,
+        worktreeRoot: cwd,
+        vcs,
+        kind: "local_checkout",
+        displayName: "mounted",
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      }),
+    );
+    let mounted = false;
+    let running = false;
+    const service = new WorkspaceReconciliationService({
+      projectRegistry,
+      workspaceRegistry,
+      logger: createTestLogger(),
+      inspectDirectory: async (target) => (target === cwd && !mounted ? "missing" : "directory"),
+      workspaceGitService: {
+        getCheckout: async (target) =>
+          createCheckout(
+            target,
+            target === cwd && running ? { vcs: { ...vcs, capabilities: ["diff"] } } : {},
+          ),
+      },
+    });
+    await service.runOnce();
+    expect(workspaces.get("w1")).toMatchObject({ archivedAt: null, vcs });
+    mounted = true;
+    await service.runOnce();
+    expect(workspaces.get("w1")).toMatchObject({ kind: "local_checkout", archivedAt: null, vcs });
+    running = true;
+    await service.runOnce();
+    expect(workspaces.get("w1")).toMatchObject({
+      kind: "local_checkout",
+      archivedAt: null,
+      vcs: { ...vcs, capabilities: ["diff"] },
+    });
+  });
+
   test("archives workspaces whose directories no longer exist", async () => {
     const projectRoot = realpathSync(
       mkdtempSync(path.join(tmpdir(), "reconcile-missing-workspace-")),

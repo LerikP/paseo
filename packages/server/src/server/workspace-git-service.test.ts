@@ -536,6 +536,93 @@ function createStallingWatchSetup(watchPath: string) {
 }
 
 describe("WorkspaceGitServiceImpl", () => {
+  it("uses the provider's diff for commit messages and its forge for review commands", async () => {
+    const adapter = createGitHubServiceStub();
+    const file = {
+      path: "notes",
+      isNew: true,
+      isDeleted: false,
+      additions: 1,
+      deletions: 0,
+      hunks: [
+        {
+          oldStart: 0,
+          oldCount: 0,
+          newStart: 1,
+          newCount: 1,
+          lines: [{ type: "add" as const, content: "entry" }],
+        },
+      ],
+    };
+    const diff = vi.fn(async () => [file]);
+    const gitFacts = vi.fn(buildDefaultTestServiceDeps().getCheckoutSnapshotFacts);
+    const service = new WorkspaceGitServiceImpl({
+      logger: createLogger() as unknown as pino.Logger,
+      paseoHome: "/tmp/paseo-test",
+      deps: {
+        ...buildDefaultTestServiceDeps(),
+        getCheckoutSnapshotFacts: gitFacts,
+        forgeOverrides: { review: adapter },
+        resolveVcsProvider: async () => ({
+          checkout: { providerId: "sample", root: REPO_CWD, forge: "review" },
+          onChange: () => () => {},
+          status: async () => ({ branch: "sample/topic", dirty: true }),
+          branches: async () => [
+            { name: "sample/topic", committerDate: 0, hasLocal: true, hasRemote: false },
+            { name: "depot/trunk", committerDate: 0, hasLocal: false, hasRemote: true },
+          ],
+          history: vi.fn(),
+          commit: vi.fn(),
+          push: vi.fn(),
+          pull: vi.fn(),
+          switchBranch: vi.fn(),
+          renameBranch: vi.fn(),
+          commitFile: vi.fn(),
+          discard: vi.fn(),
+          setStaged: vi.fn(),
+          diff,
+        }),
+      },
+    });
+    try {
+      service.registerWorkspace({ cwd: REPO_CWD }, () => {});
+      expect(await service.validateBranchRef(REPO_CWD, "sample/topic")).toEqual({
+        kind: "local",
+        name: "sample/topic",
+      });
+      expect(await service.validateBranchRef(REPO_CWD, "depot/trunk")).toEqual({
+        kind: "remote-only",
+        name: "depot/trunk",
+        remoteRef: "depot/trunk",
+      });
+      expect(await service.hasLocalBranch(REPO_CWD, "sample/topic")).toBe(true);
+      expect(await service.hasLocalBranch(REPO_CWD, "depot/trunk")).toBe(false);
+      expect(await service.validateBranchRef(REPO_CWD, "main")).toEqual({ kind: "not-found" });
+      const forge = await service.resolveForge(REPO_CWD);
+      expect(forge?.service).toBe(adapter);
+      const snapshot = await service.getSnapshot(REPO_CWD, { includeForge: true });
+      expect(adapter.getCurrentPullRequestStatus).toHaveBeenCalledWith(
+        expect.objectContaining({ cwd: REPO_CWD, headRef: "sample/topic" }),
+      );
+      expect(snapshot.forge).toMatchObject({
+        forge: "review",
+        authState: "authenticated",
+        pullRequest: null,
+      });
+      const change = await service.getCheckoutDiff(REPO_CWD, {
+        mode: "uncommitted",
+        includeStructured: true,
+      });
+      expect(change.structured).toEqual([file]);
+      expect(change.diff).toContain("+entry");
+      expect(gitFacts).not.toHaveBeenCalled();
+      expect(diff).toHaveBeenCalledWith(
+        expect.objectContaining({ base: { kind: "rev", rev: "HEAD" }, head: { kind: "worktree" } }),
+      );
+    } finally {
+      await service.dispose();
+    }
+  });
   beforeEach(() => {
     vi.useFakeTimers();
   });

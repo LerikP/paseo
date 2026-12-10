@@ -40,6 +40,26 @@ function workspace(id: string, projectId: string, root: string): WorkspaceDescri
 }
 
 describe("buildWorkspaceStructureProjects", () => {
+  test("offers isolated workspaces on the host that owns the VCS provider", () => {
+    const root = "/sample";
+    const source = {
+      ...project({ id: "p", key: "shared", root }),
+      projectKind: "non_git" as const,
+    };
+    const ws = {
+      ...workspace("w", "p", root),
+      projectKind: "non_git" as const,
+      vcs: { providerId: "sample", root, capabilities: ["worktree"] },
+    };
+    const [group] = buildWorkspaceStructureProjects({
+      sessions: [
+        { serverId: "a", projects: [source], workspaces: [ws] },
+        { serverId: "b", projects: [source], workspaces: [] },
+      ],
+    });
+    expect(group?.hosts.map((host) => host.worktreeSupport)).toEqual(["supported", "unsupported"]);
+  });
+
   test("groups the same project key across hosts and keeps host-local ids", () => {
     const key = "remote:github.com/acme/app";
     const result = buildWorkspaceStructureProjects({

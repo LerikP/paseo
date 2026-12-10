@@ -10,6 +10,7 @@ import type {
 } from "@getpaseo/plugin/server";
 import type { PluginLifecycle } from "./plugins/lifecycle/index.js";
 import type { PluginWorktreeManagerRuntime } from "./plugins/runtime.js";
+import { createProviderWorktree } from "./checkout/provider-worktree.js";
 import { createNameId } from "mnemonic-id";
 
 import type { ForgeService } from "../services/forge-service.js";
@@ -60,17 +61,20 @@ export interface CreateWorktreeCoreInput {
 }
 
 export interface CreateWorktreeCoreDeps {
+  sourceTrust?: (root: string) => Promise<UntrustedWorkspaceSource | undefined | null>;
   lifecycle?: Pick<PluginLifecycle, "before">;
   worktreeManagers?: Pick<
     PluginWorktreeManagerRuntime,
     "hasWorktreeManager" | "createWorktree" | "removeWorktree"
   >;
   github: ForgeService;
-  workspaceGitService?: Pick<WorkspaceGitService, "resolveRepoRoot" | "resolveForge">;
+  workspaceGitService?: Pick<WorkspaceGitService, "resolveRepoRoot" | "resolveForge"> &
+    Partial<Pick<WorkspaceGitService, "resolveVcsProvider">>;
 }
 
 export interface CreateWorktreeCoreResult {
   worktree: CreatedWorktree;
+  vcs?: import("@getpaseo/protocol/messages").WorkspaceVcsCheckout;
   intent: WorktreeCreationIntent;
   untrustedSource?: UntrustedWorkspaceSource;
   repoRoot: string;
@@ -88,6 +92,8 @@ async function createWorktreeCoreWithPriority(
   input: CreateWorktreeCoreInput,
   deps: CreateWorktreeCoreDeps,
 ): Promise<CreateWorktreeCoreResult> {
+  const provider = await deps.workspaceGitService?.resolveVcsProvider?.(input.cwd);
+  if (provider) return createProviderWorktree(input, deps, provider);
   const repoRoot = await resolveWorktreeRepoRoot(input, deps.workspaceGitService);
   return runWithRepositoryRoot(repoRoot, () =>
     createWorktreeAtRepositoryRoot(input, deps, repoRoot),

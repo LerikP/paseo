@@ -332,7 +332,7 @@ export class WorkspaceReconciliationService {
     const missingWorkspaces = workspaceDirectoryStates
       .filter(
         ({ workspace, state }) =>
-          state === "missing" && reachableProjectIds.has(workspace.projectId),
+          state === "missing" && !workspace.vcs && reachableProjectIds.has(workspace.projectId),
       )
       .map(({ workspace }) => workspace);
     await mapBounded(missingWorkspaces, async (workspace) => {
@@ -341,6 +341,7 @@ export class WorkspaceReconciliationService {
       if (
         !current ||
         current.archivedAt ||
+        current.vcs ||
         current.cwd !== workspace.cwd ||
         current.projectId !== workspace.projectId ||
         !project ||

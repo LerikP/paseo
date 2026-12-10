@@ -10,6 +10,7 @@ import {
   shouldRenderMissingWorkspaceDescriptor,
 } from "./workspace-header-source";
 import { createSidebarWorkspaceEntry } from "@/hooks/use-sidebar-workspaces-list";
+import { selectWorkspaceMetaFacts } from "@/components/sidebar/workspace-meta-row/workspace-meta-facts";
 import type { WorkspaceDescriptor } from "@/stores/session-store";
 
 function createWorkspaceDescriptor(input: Partial<WorkspaceDescriptor> = {}): WorkspaceDescriptor {
@@ -34,6 +35,26 @@ function createWorkspaceDescriptor(input: Partial<WorkspaceDescriptor> = {}): Wo
 }
 
 describe("workspace source of truth consumption", () => {
+  it("shows a VCS provider's branch and changes in sidebar workspace details", () => {
+    const workspace = createWorkspaceDescriptor({
+      projectKind: "non_git",
+      vcs: {
+        providerId: "sample",
+        root: "/repo/main",
+        status: { branch: "sample/topic", dirty: true },
+      },
+      diffStat: { additions: 2, deletions: 1 },
+    });
+    expect(createSidebarWorkspaceEntry({ serverId: "srv", workspace })).toMatchObject({
+      currentBranch: "sample/topic",
+      archiveHasUncommittedChanges: true,
+    });
+    expect(selectWorkspaceMetaFacts(workspace)).toMatchObject({
+      currentBranch: "sample/topic",
+      diffStat: { additions: 2, deletions: 1 },
+    });
+  });
+
   it("uses the same descriptor name in header and sidebar row", () => {
     const workspace = createWorkspaceDescriptor();
 
@@ -109,6 +130,7 @@ describe("workspace source of truth consumption", () => {
       subtitle: "getpaseo/paseo",
       isSubtitleDistinct: true,
       isGitCheckout: false,
+      supportsChanges: false,
       currentBranchName: null,
     });
   });
@@ -130,6 +152,7 @@ describe("workspace source of truth consumption", () => {
       subtitle: "Local folders",
       isSubtitleDistinct: true,
       isGitCheckout: false,
+      supportsChanges: false,
       currentBranchName: null,
     });
   });
@@ -149,8 +172,36 @@ describe("workspace source of truth consumption", () => {
       subtitle: "getpaseo/paseo",
       isSubtitleDistinct: true,
       isGitCheckout: true,
+      supportsChanges: true,
       currentBranchName: "feat/workspace-sot",
     });
+  });
+
+  it("opens Changes for a checkout that supplies diffs or history and displays its provider branch", () => {
+    for (const [capabilities, supportsChanges] of [
+      [["diff"], true],
+      [["history"], true],
+      [[], false],
+    ] as const) {
+      expect(
+        resolveWorkspaceHeaderRenderState({
+          workspace: createWorkspaceDescriptor(),
+          checkoutState: {
+            kind: "ready",
+            checkout: {
+              isGit: false,
+              currentBranch: null,
+              vcs: {
+                providerId: "sample",
+                root: "/checkout",
+                capabilities: [...capabilities],
+                status: { branch: "topic", dirty: true },
+              },
+            },
+          },
+        }),
+      ).toMatchObject({ kind: "ready", supportsChanges, currentBranchName: "topic" });
+    }
   });
 
   it("renders non-git checkout headers without branch affordance after checkout status resolves", () => {
@@ -173,6 +224,7 @@ describe("workspace source of truth consumption", () => {
       subtitle: "notes",
       isSubtitleDistinct: false,
       isGitCheckout: false,
+      supportsChanges: false,
       currentBranchName: null,
     });
   });
@@ -189,6 +241,7 @@ describe("workspace source of truth consumption", () => {
       subtitle: "getpaseo/paseo",
       isSubtitleDistinct: true,
       isGitCheckout: false,
+      supportsChanges: false,
       currentBranchName: null,
     });
   });

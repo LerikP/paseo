@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { randomBytes } from "node:crypto";
 
 import type {
@@ -23,7 +24,7 @@ export function deriveProjectKind(checkout: ProjectCheckoutLitePayload): Persist
 
 export function deriveWorkspaceKind(checkout: ProjectCheckoutLitePayload): PersistedWorkspaceKind {
   if (!checkout.isGit) {
-    return "directory";
+    return checkout.vcs ? "local_checkout" : "directory";
   }
   return checkout.mainRepoRoot ? "worktree" : "local_checkout";
 }
@@ -42,6 +43,7 @@ export function deriveWorkspaceDisplayName(input: {
 export type PersistedWorkspacePlacement = Pick<
   PersistedWorkspaceRecord,
   | "cwd"
+  | "vcs"
   | "kind"
   | "displayName"
   | "branch"
@@ -53,7 +55,7 @@ export type PersistedWorkspacePlacement = Pick<
 
 export type MutableWorkspacePlacement = Pick<
   PersistedWorkspaceRecord,
-  "kind" | "branch" | "worktreeRoot" | "isPaseoOwnedWorktree" | "mainRepoRoot"
+  "kind" | "branch" | "worktreeRoot" | "isPaseoOwnedWorktree" | "mainRepoRoot" | "vcs"
 >;
 
 export type InitialWorkspacePlacementInput =
@@ -94,12 +96,16 @@ export function initialWorkspacePlacement(
   }
 
   const branch = normalizeBranch(input.checkout.currentBranch);
+  const vcs = input.checkout.isGit ? undefined : input.checkout.vcs;
   return {
+    ...(vcs && { vcs }),
     cwd: input.cwd,
     kind: deriveWorkspaceKind(input.checkout),
     displayName: deriveWorkspaceDisplayName(input),
     branch,
-    worktreeRoot: input.checkout.isGit ? (input.checkout.worktreeRoot ?? input.cwd) : null,
+    worktreeRoot: input.checkout.isGit
+      ? (input.checkout.worktreeRoot ?? input.cwd)
+      : (vcs?.root ?? null),
     baseBranch: null,
     isPaseoOwnedWorktree: input.checkout.isGit && input.checkout.isPaseoOwnedWorktree,
     mainRepoRoot: input.checkout.isGit ? input.checkout.mainRepoRoot : null,
@@ -120,12 +126,31 @@ export function reconcileWorkspacePlacement(input: {
   updatedAt: string;
 }): WorkspacePlacementUpdate | null {
   if (!input.checkout) return null;
+  // The provider may start after reconciliation, or its mount can be temporarily empty.
+  if (input.workspace.vcs && !input.checkout.isGit && !input.checkout.vcs) return null;
   const observed = initialWorkspacePlacement({
     source: "checkout",
     cwd: input.workspace.cwd,
     checkout: input.checkout,
   });
+  if (
+    input.workspace.vcs &&
+    input.workspace.kind === "worktree" &&
+    input.workspace.isPaseoOwnedWorktree
+  ) {
+    if (
+      observed.vcs?.providerId !== input.workspace.vcs.providerId ||
+      observed.vcs.root !== input.workspace.worktreeRoot
+    )
+      return null;
+    if (isDeepStrictEqual(observed.vcs, input.workspace.vcs)) return null;
+    return {
+      workspace: { ...input.workspace, vcs: observed.vcs, updatedAt: input.updatedAt },
+      fields: { vcs: observed.vcs },
+    };
+  }
   const fields: Partial<MutableWorkspacePlacement> = {};
+  if (!isDeepStrictEqual(input.workspace.vcs, observed.vcs)) fields.vcs = observed.vcs;
   if (input.workspace.kind !== observed.kind) fields.kind = observed.kind;
   if (input.workspace.branch !== observed.branch) fields.branch = observed.branch;
   if (input.workspace.worktreeRoot !== observed.worktreeRoot)
@@ -149,8 +174,9 @@ export function checkoutFromPersistedWorkspacePlacement(input: {
   fallbackWorktreeRoot?: string | null;
 }): ProjectPlacementPayload["checkout"] {
   const { workspace } = input;
-  if (workspace.kind === "directory") {
+  if (workspace.vcs || workspace.kind === "directory") {
     return {
+      ...(workspace.vcs && { vcs: workspace.vcs }),
       cwd: workspace.cwd,
       isGit: false,
       currentBranch: null,

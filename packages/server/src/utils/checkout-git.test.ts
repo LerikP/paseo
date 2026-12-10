@@ -1,3 +1,4 @@
+import { createGitVcsProvider } from "../server/checkout/git-provider.js";
 import { describe, it, expect, beforeEach, afterEach, afterAll } from "vitest";
 import { execFileSync, execSync, spawnSync } from "child_process";
 import {
@@ -634,6 +635,41 @@ describe("checkout git utilities", () => {
         .toString()
         .trim(),
     ).toContain("refs/heads/feature/new-name");
+  });
+
+  it("exposes the staged Git patch through the VCS provider contract", async () => {
+    const git = createGitVcsProvider({});
+    expect(await git.detect(repoDir)).toMatchObject({ root: repoDir });
+    expect(await git.detect(tempDir)).toBeNull();
+    writeFileSync(join(repoDir, "local.txt"), "staged contents\n");
+    await git.setStaged(repoDir, ["local.txt"], true);
+    writeFileSync(join(repoDir, "local.txt"), "working contents\n");
+    const files = await git.diff(repoDir, {
+      base: { kind: "rev", rev: "HEAD" },
+      head: { kind: "index" },
+    });
+    expect(files).toMatchObject([
+      {
+        path: "local.txt",
+        hunks: [{ lines: [{ type: "header" }, { type: "add", content: "staged contents" }] }],
+      },
+    ]);
+    expect(await git.status(repoDir)).toMatchObject({ dirty: true });
+  });
+
+  it("reads only the index when preparing a message for staged changes", async () => {
+    writeFileSync(join(repoDir, "file.txt"), "staged text\n");
+    execFileSync("git", ["add", "file.txt"], { cwd: repoDir });
+    writeFileSync(join(repoDir, "file.txt"), "unstaged text\n");
+    writeFileSync(join(repoDir, "other.txt"), "untracked text\n");
+    const diff = await getCheckoutDiff(repoDir, {
+      mode: "uncommitted",
+      stagedOnly: true,
+      includeStructured: true,
+    });
+    expect(diff.diff).toContain("+staged text");
+    expect(diff.diff).not.toContain("unstaged text");
+    expect(diff.structured?.map((file) => file.path)).toEqual(["file.txt"]);
   });
 
   it("handles status/diff/commit in a normal repo", async () => {

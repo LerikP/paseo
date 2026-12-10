@@ -38,6 +38,10 @@ export function createWorkspaceBaseBranchService(deps: Dependencies) {
   async function setBaseBranch(input: { workspaceId: string; baseRef: string }): Promise<string> {
     const workspace = await deps.workspaceRegistry.get(input.workspaceId);
     if (!workspace || workspace.archivedAt) throw new Error("Workspace is unavailable");
+    if (workspace.vcs)
+      throw new Error(
+        `VCS provider ${workspace.vcs.providerId} does not support changing the base of an existing workspace`,
+      );
     const facts = await getCheckoutSnapshotFacts(workspace.cwd, {
       paseoHome: deps.paseoHome,
       worktreesRoot: deps.worktreesRoot,

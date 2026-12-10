@@ -1,4 +1,5 @@
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
+import { WorkspaceVcsCheckoutSchema, type WorkspaceVcsCheckout } from "@getpaseo/protocol/messages";
 import { promises as fs } from "node:fs";
 
 import type { Logger } from "pino";
@@ -51,6 +52,7 @@ const PersistedProjectRecordSchema = z.object({
 });
 
 const PersistedWorkspaceRecordSchema = z.object({
+  vcs: WorkspaceVcsCheckoutSchema.optional(),
   parentWorkspaceId: z.string().optional(),
   workspaceId: z.string(),
   projectId: z.string(),
@@ -130,6 +132,7 @@ export interface WorkspaceMutationContext {
 }
 
 export interface WorkspaceArchiveContext {
+  branch?: string | null;
   autoArchivedChangeRequestUrl?: string;
   head?: string;
 }
@@ -807,6 +810,7 @@ export class FileBackedWorkspaceRegistry
           updatedAt: archivedAt,
           archivedAt,
           head: context?.head,
+          ...(context?.branch !== undefined && { branch: context.branch }),
           ...(context?.autoArchivedChangeRequestUrl
             ? { autoArchivedChangeRequestUrl: context.autoArchivedChangeRequestUrl }
             : {}),
@@ -931,6 +935,7 @@ export function resolveProjectDisplayName(record: PersistedProjectRecord): strin
 }
 
 export function createPersistedWorkspaceRecord(input: {
+  vcs?: WorkspaceVcsCheckout;
   parentWorkspaceId?: string;
   workspaceId: string;
   projectId: string;

@@ -93,7 +93,11 @@ export function buildWorkspaceStructureProjects(input: {
     for (const workspace of session.workspaces) {
       const viewKey = viewKeyByServerProjectId.get(session.serverId)?.get(workspace.projectId);
       if (!viewKey) continue;
-      byProject.get(viewKey)?.workspaces.push({
+      const draft = byProject.get(viewKey);
+      const host = draft?.hosts.get(session.serverId);
+      if (host && workspace.vcs?.capabilities?.includes("worktree"))
+        host.worktreeSupport = "supported";
+      draft?.workspaces.push({
         sortTime: workspaceSortTime(workspace, input.workspaceSort),
         workspaceName: workspace.name,
         workspaceKey: `${session.serverId}:${workspace.id}`,

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CheckoutPrStatusSchema } from "@getpaseo/protocol/messages";
 import { i18n } from "@/i18n/i18next";
 
@@ -183,6 +183,56 @@ function pullAndPushActionOf(actions: ReturnType<typeof buildGitActions>) {
 }
 
 describe("git-actions-policy", () => {
+  it("offers a staged-only commit when the checkout supports staging and committing", () => {
+    const handler = vi.fn();
+    const options = { stagedCommitHandler: handler, hasUncommittedChanges: true };
+    for (const isGit of [false, true]) {
+      const actions = buildGitActions(
+        createInput({ ...options, isGit, vcsCapabilities: ["commit", "setStaged"] }),
+      );
+      const staged = actionsWithoutPrimary(actions).find((action) => action.id === "commit-staged");
+      expect(staged).toBeDefined();
+      staged?.handler();
+    }
+    expect(handler).toHaveBeenCalledTimes(2);
+    const readOnly = buildGitActions(
+      createInput({ ...options, isGit: false, vcsCapabilities: ["setStaged"] }),
+    );
+    expect(actionsWithoutPrimary(readOnly)).toEqual([]);
+  });
+  it("offers the selected provider's forge action without a Git remote", () => {
+    const actions = buildGitActions(
+      createInput({
+        isGit: false,
+        vcsCapabilities: ["status"],
+        providerForge: "review",
+        githubFeaturesEnabled: true,
+        baseRefAvailable: true,
+        isOnBaseBranch: false,
+        hasPushRemote: false,
+      }),
+    );
+    expect(actions.primary).toMatchObject({ id: "pr", unavailableMessage: undefined });
+  });
+  it("offers only registered VCS actions without requiring a Git remote", () => {
+    const actions = buildGitActions(
+      createInput({
+        isGit: false,
+        vcsCapabilities: ["commit", "push"],
+        hasUncommittedChanges: true,
+      }),
+    );
+    expect(actions.primary?.id).toBe("commit");
+    const available = actionsWithoutPrimary(actions);
+    expect(available.map((action) => action.id)).toEqual(["push"]);
+    expect(available[0]?.unavailableMessage).toBeUndefined();
+    expect(available[0]?.disabled).toBe(false);
+    expect(buildGitActions(createInput({ isGit: false, vcsCapabilities: ["diff"] }))).toEqual({
+      primary: null,
+      secondary: [],
+      menu: [],
+    });
+  });
   afterEach(async () => {
     await i18n.changeLanguage("en");
   });

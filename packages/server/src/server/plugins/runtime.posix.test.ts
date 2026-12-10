@@ -259,6 +259,45 @@ afterEach(async () => {
 });
 
 describe("PluginRuntime", () => {
+  it("detects non-Git checkouts through a registered VCS provider", async () => {
+    const directory = await createPlugin(
+      "sample-vcs",
+      `export default function contribute(server) {
+        server.registerVcsProvider({
+          detect(cwd) {
+            if (cwd === "/sample/unrelated") return { root: "/sample/checkout" };
+            return cwd === "/sample/checkout" ? { root: cwd, forge: "sample-review" } : null;
+          },
+          history() {
+            return { baseRef: "trunk", commits: [{ sha: "rev", shortSha: "r", subject: "Example",
+              authorName: "Tester", authorDate: "2026-01-08", isOnRemote: false, files: [] }] };
+          },
+        });
+        return () => {};
+      }`,
+    );
+    const runtime = createTestRuntime();
+    try {
+      await runtime.startPlugin("sample-vcs", directory);
+      const provider = await runtime.resolveVcsProvider("/sample/checkout");
+      expect(provider?.checkout).toEqual({
+        providerId: "sample-vcs",
+        root: "/sample/checkout",
+        forge: "sample-review",
+        capabilities: ["history"],
+      });
+      await expect(provider?.history()).rejects.toThrow("isOnBase");
+      await expect(runtime.resolveVcsProvider("/ordinary-directory")).resolves.toBeNull();
+      await expect(runtime.resolveVcsProvider("/sample/unrelated")).rejects.toThrow("outside");
+      await runtime.stopPluginById("sample-vcs");
+      await expect(runtime.resolveVcsProvider("/sample/checkout")).resolves.toBeNull();
+      await runtime.startPlugin("sample-vcs", directory);
+      await expect(provider?.status()).resolves.toBeNull();
+    } finally {
+      await runtime.stopAll();
+    }
+  });
+
   it("reports a spent create budget without blaming a manager it did not call", async () => {
     const first = await createPlugin(
       "first-manager",
