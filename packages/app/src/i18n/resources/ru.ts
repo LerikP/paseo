@@ -576,6 +576,9 @@ export const ru: TranslationResources = {
       collapseFolder: "Свернуть папку",
       rename: "Переименовать",
       duplicate: "Создать копию",
+      stage: "Добавить в индекс",
+      unstage: "Убрать из индекса",
+      commitStaged: "Закоммитить изменения из индекса",
       revert: "Отменить изменения",
       delete: "Удалить",
       confirmDelete: {

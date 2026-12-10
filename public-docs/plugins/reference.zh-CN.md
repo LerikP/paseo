@@ -607,6 +607,33 @@ export default function contribute(server: PluginServerContext) {
 
 来源图标是一个文件路径，规则与 Provider 图标相同。
 
+## 工作区版本控制 {#workspace-version-control}
+
+在 `index.server.ts` 中调用 `server.registerVcsProvider(provider)` 注册一个 VCS 提供程序。
+Paseo 使用插件 ID 标识提供程序。`detect(cwd)` 应返回包含工作副本绝对根路径的 `{ root }`。
+对于不由该提供程序管理的目录，返回 `null`。如果工作副本有关联的代码评审服务，可以通过
+`{ root, forge }` 返回已注册的 forge ID。
+
+从 `@getpaseo/plugin/server` 导入 `VcsProviderRegistration`，实现支持的方法。
+每个方法的第一个参数都是工作副本的绝对根路径。
+
+| 方法                                       | 返回结果或操作                                                                                           |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `status`                                   | 返回当前分支和工作副本是否有本地更改。可确定比较基准时，返回 `baseRef`。                                 |
+| `diff`                                     | 返回指定基准和目标版本之间各文件的结构化差异。`HEAD` 表示当前版本。                                      |
+| `history`、`commitFile`                    | 列出提交，用 `isOnBase` 表示提交是否属于基准分支。实现 `commitFile` 后即可打开指定提交中单个文件的补丁。 |
+| `branches`、`switchBranch`、`renameBranch` | 列出匹配的分支、切换到已有分支或重命名当前分支。                                                         |
+| `setStaged`                                | `staged` 为 true 时暂存指定的相对路径，为 false 时取消暂存。两种操作均保留工作文件的内容。               |
+| `commit`、`pull`、`push`、`discard`        | 执行相应操作。提交时使用传入的提交信息和 `addAll` 选项。                                                 |
+
+保存 `registerVcsProvider` 返回的注册对象。在 Paseo 外部更改工作副本后，调用
+`registration.changed(root)` 刷新状态、提交历史和已打开的差异视图。
+
+如需支持隔离工作区，请在同一插件中注册实现 `create` 和 `remove` 的 worktree 管理器，并实现 VCS 的
+`status` 方法。根据请求的分支和基准在 `request.path` 创建工作副本。VCS 提供程序应能识别该工作副本
+及其子目录。通过 `dirty` 和 `aheadBehind.ahead` 分别返回本地更改状态和未发布提交数，以便 Paseo 在删除
+工作副本前检查数据丢失风险。实现 `restore` 后即可在原路径恢复已归档的工作副本。
+
 ## worktree 管理器 {#worktree-managers}
 
 **需要 Paseo 0.17**。在服务端入口 `index.server.ts` 中调用 `server.registerWorktreeManager()`，可将 Git worktree 的创建、移除和恢复委托给 Worktrunk 等外部工具，而无需由 Paseo 直接运行 `git worktree add` 和 `git worktree remove`。

@@ -1,3 +1,5 @@
+import { createGitVcsProvider } from "./checkout/git-provider.js";
+import { bindCheckoutCommands, type CheckoutCommands } from "./checkout/commands.js";
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
@@ -90,6 +92,9 @@ import {
 } from "./forge-web.js";
 import type { SshHostnameResolver } from "../utils/ssh-hostname.js";
 import { checkoutLiteFromGitSnapshot } from "./workspace-registry-model.js";
+import type { WorkspaceVcsCheckout, WorkspaceVcsStatus } from "@getpaseo/protocol/messages";
+import type { WorkspaceVcsProvider } from "./workspace-vcs-provider.js";
+import { readProviderCheckoutDiff } from "./diff/provider.js";
 import { createWatcherLivenessCanary } from "./watcher-liveness-canary.js";
 
 const WORKSPACE_GIT_WATCH_DEBOUNCE_MS = 1_000;
@@ -190,6 +195,9 @@ export function getWorkspaceGitObservationReensurePhaseMs(cwd: string): number {
 export const getWorkspaceGitSelfHealPhaseMs = getWorkspaceGitObservationReensurePhaseMs;
 
 export interface WorkspaceGitRuntimeSnapshot {
+  /** A provider may change history or diff content without changing visible status. */
+  vcsChangeSequence?: number;
+  vcs?: WorkspaceVcsCheckout & { status?: WorkspaceVcsStatus };
   cwd: string;
   git: {
     isGit: boolean;
@@ -251,6 +259,9 @@ export interface WorkspaceGitRuntimeSnapshot {
 }
 
 export interface WorkspaceGitService {
+  resolveVcsProvider(cwd: string): Promise<WorkspaceVcsProvider | null>;
+  resolveCommands(cwd: string): Promise<CheckoutCommands>;
+  history(cwd: string): ReturnType<WorkspaceVcsProvider["history"]>;
   registerWorkspace(
     params: { cwd: string },
     listener: WorkspaceGitListener,
@@ -266,7 +277,7 @@ export interface WorkspaceGitService {
     cwd: string,
     options?: WorkspaceGitSnapshotOptions,
   ): Promise<WorkspaceGitRuntimeSnapshot>;
-  resolveForge(cwd: string): Promise<ForgeResolution | null>;
+  resolveForge(cwd: string): Promise<Pick<ForgeResolution, "forge" | "service"> | null>;
   getCheckoutDiff(
     cwd: string,
     options: CheckoutDiffCompare,
@@ -576,6 +587,8 @@ type WorkspaceGitRefreshState =
     };
 
 interface WorkspaceGitServiceDependencies {
+  listProviderWorktrees?: (checkout: WorkspaceVcsCheckout) => Promise<WorkspaceGitWorktreeInfo[]>;
+  resolveVcsProvider?: (cwd: string) => Promise<WorkspaceVcsProvider | null>;
   subscribe: SubscribeToFileChanges;
   getCheckoutSnapshotFacts: typeof getCheckoutSnapshotFacts;
   getCheckoutRefDerivedState: typeof getCheckoutRefDerivedState;
@@ -640,6 +653,8 @@ class WorkspaceGitWatcherSubscriptionTimeoutError extends Error {
 }
 
 interface WorkspaceGitTarget {
+  vcsChangeSequence: number;
+  stopVcsObservation?: () => void;
   gitDirPaths: GitObservationPaths | null;
   cwd: string;
   listeners: Set<WorkspaceGitListener>;
@@ -873,6 +888,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
   private readonly releaseGraceMs: number;
   private readonly fileObserver: FileObserver;
   private readonly deps: WorkspaceGitServiceDependencies;
+  private readonly gitProvider: ReturnType<typeof createGitVcsProvider>;
   private readonly forgeResolver: ForgeResolver;
   private readonly workspaceRefreshLimit = new PriorityConcurrencyLimit<string>(
     WORKSPACE_GIT_REFRESH_CONCURRENCY,
@@ -933,6 +949,10 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
       this.fileObserver.subscribe.bind(this.fileObserver),
       options.deps,
     );
+    this.gitProvider = createGitVcsProvider(
+      { paseoHome: this.paseoHome, worktreesRoot: this.worktreesRoot },
+      this.deps,
+    );
     this.forgeResolver =
       this.deps.forgeResolver ??
       createForgeResolver({
@@ -941,9 +961,15 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
       });
   }
 
-  resolveForge(cwd: string): Promise<ForgeResolution | null> {
+  async resolveForge(cwd: string): Promise<Pick<ForgeResolution, "forge" | "service"> | null> {
     this.assertNotDisposed();
-    return this.forgeResolver.resolve(resolve(cwd));
+    const directory = resolve(cwd);
+    const provider = await this.deps.resolveVcsProvider?.(directory);
+    if (!provider) return this.forgeResolver.resolve(directory);
+    const forge = provider.checkout.forge;
+    if (!forge) return null;
+    const service = this.forgeResolver.getService(forge);
+    return service ? { forge, service } : null;
   }
 
   registerWorkspace(
@@ -1079,9 +1105,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     if (!target.latestSnapshot) {
       return false;
     }
-    return (
-      !request.includeForge || !target.latestGit?.isGit || target.latestForgeLoadedAtMs !== null
-    );
+    return !this.needsInitialForgeHydration(target, request);
   }
 
   private needsInitialForgeHydration(
@@ -1090,7 +1114,8 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
   ): boolean {
     return (
       request.includeForge &&
-      target.latestGit?.isGit === true &&
+      (target.latestGit?.isGit === true ||
+        Boolean(target.latestSnapshot?.vcs?.forge && target.latestSnapshot.vcs.status?.branch)) &&
       target.latestForgeLoadedAtMs === null
     );
   }
@@ -1113,7 +1138,20 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
   ): Promise<ProjectCheckoutLitePayload> {
     this.assertNotDisposed();
     const normalizedCwd = resolve(cwd);
-    const identity = await this.deps.getCheckoutIdentity(normalizedCwd, {
+    const provider = await this.deps.resolveVcsProvider?.(normalizedCwd);
+    if (provider) {
+      return {
+        cwd: normalizedCwd,
+        isGit: false,
+        vcs: provider.checkout,
+        currentBranch: null,
+        remoteUrl: null,
+        worktreeRoot: null,
+        mainRepoRoot: null,
+        isPaseoOwnedWorktree: false,
+      };
+    }
+    const gitCheckout = await this.gitProvider.detect(normalizedCwd, {
       paseoHome: this.paseoHome,
       worktreesRoot: this.worktreesRoot,
       logger: this.logger,
@@ -1122,6 +1160,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
         ? { runGitCommand: createRunGitCommand("checkout-read", { priority: options.priority }) }
         : {}),
     });
+    const identity = gitCheckout?.identity ?? { isGit: false as const };
     const cached = this.getCachedSnapshot(normalizedCwd);
     if (cached && cached.git.isGit !== identity.isGit) {
       // A fresh checkout read discovered a repository transition. Keep the
@@ -1152,6 +1191,27 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     });
   }
 
+  async resolveVcsProvider(cwd: string): Promise<WorkspaceVcsProvider | null> {
+    this.assertNotDisposed();
+    return (await this.deps.resolveVcsProvider?.(resolve(cwd))) ?? null;
+  }
+
+  async resolveCommands(cwd: string): Promise<CheckoutCommands> {
+    this.assertNotDisposed();
+    const directory = resolve(cwd);
+    return (
+      (await this.deps.resolveVcsProvider?.(directory)) ??
+      bindCheckoutCommands(directory, this.gitProvider)
+    );
+  }
+
+  async history(cwd: string) {
+    this.assertNotDisposed();
+    const provider = await this.deps.resolveVcsProvider?.(resolve(cwd));
+    if (provider) return provider.history();
+    return this.gitProvider.history(cwd);
+  }
+
   private getCachedSnapshot(cwd: string): WorkspaceGitRuntimeSnapshot | null {
     cwd = resolve(cwd);
     return (
@@ -1169,6 +1229,8 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     this.assertNotDisposed();
     const normalizedCwd = resolve(cwd);
     const normalizedOptions = this.normalizeCheckoutDiffOptions(options);
+    const provider = await this.deps.resolveVcsProvider?.(normalizedCwd);
+    if (provider) return readProviderCheckoutDiff(provider, normalizedOptions);
     // Initial inventory events cover the watcher setup gap. Process them before
     // starting a cold diff, rather than invalidating that build halfway through.
     await this.workspaceTargets.get(normalizedCwd)?.observationSetupPromise;
@@ -1198,6 +1260,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
         : {}),
       ...(options.ignoreWhitespace === true ? { ignoreWhitespace: true } : {}),
       ...(options.includeStructured === true ? { includeStructured: true } : {}),
+      ...(options.stagedOnly && options.mode === "uncommitted" ? { stagedOnly: true } : {}),
     };
   }
 
@@ -1205,7 +1268,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     this.checkoutDiffCache.invalidate(cwd, mode);
   }
 
-  validateBranchRef(
+  async validateBranchRef(
     cwd: string,
     ref: string,
     options?: WorkspaceGitReadOptions,
@@ -1213,16 +1276,37 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     this.assertNotDisposed();
     const normalizedCwd = resolve(cwd);
     const normalizedRef = ref.trim();
+    const provider = await this.deps.resolveVcsProvider?.(normalizedCwd);
+    if (provider) return this.resolveProviderBranch(provider, normalizedRef);
     const key = JSON.stringify(["branch-validation", normalizedCwd, normalizedRef]);
     return this.readAuxiliaryCache(this.branchValidationCache, key, options, () =>
       this.deps.resolveBranchCheckout(normalizedCwd, normalizedRef),
     );
   }
 
-  hasLocalBranch(cwd: string, branch: string, options?: WorkspaceGitReadOptions): Promise<boolean> {
+  private async resolveProviderBranch(
+    provider: WorkspaceVcsProvider,
+    ref: string,
+  ): Promise<WorkspaceGitBranchValidationResult> {
+    const branches = await provider.branches({ query: ref, refMode: "exact" });
+    const branch = branches.find((candidate) => candidate.name === ref);
+    if (branch?.hasLocal) return { kind: "local", name: branch.name };
+    if (branch?.hasRemote)
+      return { kind: "remote-only", name: branch.name, remoteRef: branch.name };
+    return { kind: "not-found" };
+  }
+
+  async hasLocalBranch(
+    cwd: string,
+    branch: string,
+    options?: WorkspaceGitReadOptions,
+  ): Promise<boolean> {
     this.assertNotDisposed();
     const normalizedCwd = resolve(cwd);
     const normalizedBranch = branch.trim();
+    const provider = await this.deps.resolveVcsProvider?.(normalizedCwd);
+    if (provider)
+      return (await this.resolveProviderBranch(provider, normalizedBranch)).kind === "local";
     const ref = `refs/heads/${normalizedBranch}`;
     const key = JSON.stringify(["local-branch", normalizedCwd, ref]);
     return this.readAuxiliaryCache(this.localBranchCache, key, options, async () => {
@@ -1235,13 +1319,15 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     });
   }
 
-  suggestBranchesForCwd(
+  async suggestBranchesForCwd(
     cwd: string,
     options?: WorkspaceGitBranchSuggestionsOptions,
     readOptions?: WorkspaceGitReadOptions,
   ): Promise<WorkspaceGitBranchSuggestion[]> {
     this.assertNotDisposed();
     const normalizedCwd = resolve(cwd);
+    const provider = await this.deps.resolveVcsProvider?.(normalizedCwd);
+    if (provider) return provider.branches(options ?? {});
     const query = options?.query ?? "";
     const limit = options?.limit;
     const key = JSON.stringify([
@@ -1252,7 +1338,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
       options?.refMode,
     ]);
     return this.readAuxiliaryCache(this.branchSuggestionsCache, key, readOptions, () =>
-      this.deps.listBranchSuggestions(normalizedCwd, options),
+      this.gitProvider.branches(normalizedCwd, options ?? {}),
     );
   }
 
@@ -1279,6 +1365,8 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     options?: WorkspaceGitReadOptions,
   ): Promise<WorkspaceGitWorktreeInfo[]> {
     this.assertNotDisposed();
+    const provider = await this.resolveVcsProvider(cwdOrRepoRoot);
+    if (provider) return this.deps.listProviderWorktrees?.(provider.checkout) ?? [];
     const repoRoot = await this.resolveRepoRoot(cwdOrRepoRoot, options);
     const key = JSON.stringify(["worktrees", repoRoot]);
     return this.readAuxiliaryCache(this.worktreeListCache, key, options, () =>
@@ -1581,6 +1669,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
   private createWorkspaceTarget(cwd: string): WorkspaceGitTarget {
     const retained = this.retainedSnapshots.get(cwd);
     const target: WorkspaceGitTarget = {
+      vcsChangeSequence: retained?.snapshot.vcsChangeSequence ?? 0,
       gitDirPaths: null,
       cwd,
       listeners: new Set(),
@@ -1692,6 +1781,10 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
   }
 
   private async setupWorkspaceObservation(target: WorkspaceGitTarget): Promise<void> {
+    if (await this.resolveVcsProvider(target.cwd)) {
+      target.observationSetupComplete = true;
+      return;
+    }
     const facts = await this.getFactsForObservation(target);
     if (!this.isActiveObservedWorkspaceTarget(target)) {
       return;
@@ -4072,11 +4165,73 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     return snapshot;
   }
 
+  private async refreshProviderSnapshot(
+    target: WorkspaceGitTarget,
+    provider: WorkspaceVcsProvider,
+    request: WorkspaceGitRefreshRequest,
+  ) {
+    const { checkout } = provider;
+    if (!target.closed) {
+      target.stopVcsObservation = provider.onChange(() => {
+        target.vcsChangeSequence++;
+        this.scheduleWorkspaceRefresh(target, { origin: "observation", queueIfBusy: true });
+      });
+    }
+    const changeSequence = target.vcsChangeSequence;
+    const status = await provider.status();
+    const snapshot = buildNotGitSnapshot(target.cwd);
+    snapshot.vcsChangeSequence = changeSequence;
+    snapshot.vcs = { ...checkout, ...(status && { status }) };
+    snapshot.forge.forge = checkout.forge;
+    if (checkout.forge && status?.branch) {
+      const previous = target.latestSnapshot;
+      if (request.includeForge) {
+        target.latestForgeLoadedAtMs = this.deps.now().getTime();
+        const service = this.forgeResolver.getService(checkout.forge);
+        if (service) {
+          try {
+            const review = await service.getCurrentPullRequestStatus({
+              cwd: target.cwd,
+              headRef: status.branch,
+              force: request.force,
+              reason: request.reason,
+            });
+            snapshot.forge = buildForgeSnapshotFromStatus(review, checkout.forge);
+          } catch (error) {
+            snapshot.forge = {
+              ...buildForgeSnapshot(forgeAuthStateFromError(error), null, {
+                message: error instanceof Error ? error.message : String(error),
+              }),
+              forge: checkout.forge,
+            };
+          }
+        }
+      } else if (
+        previous?.vcs?.providerId === checkout.providerId &&
+        previous.vcs.status?.branch === status.branch &&
+        previous.forge.forge === checkout.forge
+      ) {
+        snapshot.forge = previous.forge;
+      } else {
+        target.latestForgeLoadedAtMs = null;
+      }
+    } else {
+      target.latestForgeLoadedAtMs = null;
+    }
+    return snapshot;
+  }
+
   private async refreshSnapshot(
     target: WorkspaceGitTarget,
     request: WorkspaceGitRefreshRequest,
     runRefreshGitCommand: RunGitCommand,
   ): Promise<WorkspaceGitRuntimeSnapshot> {
+    const provider = await this.deps.resolveVcsProvider?.(target.cwd);
+    target.stopVcsObservation?.();
+    target.stopVcsObservation = undefined;
+    if (provider) {
+      return this.refreshProviderSnapshot(target, provider, request);
+    }
     let facts = target.latestFacts;
     if (request.movedRemoteRefs.size > 0 && !request.refreshStructure && !request.refreshWorktree) {
       if (facts?.isGit && target.latestGit?.isGit) {
@@ -4220,7 +4375,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
       this.invalidateCheckoutDiffCache(facts.worktreeRoot, "base");
     }
     const context: CheckoutContext = { ...baseContext, facts };
-    const checkoutStatus = await this.deps.getCheckoutStatus(cwd, context);
+    const { git: checkoutStatus } = await this.gitProvider.status(cwd, context);
     if (!checkoutStatus.isGit) {
       target.latestGit = buildNotGitSnapshot(cwd).git;
       const loadedAtMs = this.deps.now().getTime();
@@ -5106,6 +5261,8 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
   }
 
   private closeWorkspaceTarget(target: WorkspaceGitTarget): void {
+    target.stopVcsObservation?.();
+    target.stopVcsObservation = undefined;
     target.closed = true;
     this.cancelWorkspaceRelease(target);
     this.stopWorkspaceObservation(target);

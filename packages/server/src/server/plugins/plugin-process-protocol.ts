@@ -26,6 +26,40 @@ import {
   ProviderLaunchSchema,
 } from "@getpaseo/plugin/server/provider";
 import { z } from "zod";
+import {
+  BranchSuggestionsRequestSchema,
+  DiffSubscribeRequestSchema,
+} from "@getpaseo/protocol/messages";
+
+export const VcsInvocationSchema = z.discriminatedUnion("operation", [
+  z.object({
+    operation: z.literal("diff"),
+    comparison: DiffSubscribeRequestSchema.omit({ type: true, requestId: true, cwd: true }),
+  }),
+  z.object({
+    operation: z.literal("commit"),
+    options: z.object({ message: z.string(), addAll: z.boolean() }),
+  }),
+  z.object({ operation: z.literal("discard"), paths: z.array(z.string()) }),
+  z.object({
+    operation: z.literal("setStaged"),
+    paths: z.array(z.string()).min(1),
+    staged: z.boolean(),
+  }),
+  z.object({ operation: z.literal("push") }),
+  z.object({ operation: z.literal("pull") }),
+  z.object({ operation: z.literal("switchBranch"), branch: z.string() }),
+  z.object({ operation: z.literal("renameBranch"), branch: z.string() }),
+  z.object({ operation: z.literal("commitFile"), revision: z.string(), path: z.string() }),
+  z.object({ operation: z.literal("detect") }),
+  z.object({ operation: z.literal("status") }),
+  z.object({ operation: z.literal("history") }),
+  z.object({
+    operation: z.literal("branches"),
+    options: BranchSuggestionsRequestSchema.pick({ query: true, limit: true, refMode: true }),
+  }),
+]);
+export type VcsInvocation = z.infer<typeof VcsInvocationSchema>;
 
 export interface PluginProviderMetadata {
   requiresConfiguration?: boolean;
@@ -181,6 +215,7 @@ export type PluginProcessRequest =
   | { type: "worktree.remove"; requestId: string; request: unknown }
   | { type: "worktree.restore"; requestId: string; request: unknown }
   | { type: "worktree.cancel"; requestId: string }
+  | { type: "vcs.invoke"; requestId: string; cwd: string; request: VcsInvocation }
   | { type: "tunnel.status"; requestId: string; providerId: string }
   | { type: "tunnel.status.cancel"; requestId: string }
   | { type: "tunnel.open"; exposureId: string; providerId: string; target: TunnelTarget }
@@ -216,6 +251,7 @@ export type PluginProcessRequest =
   | { type: "paseo_close" };
 
 export type PluginProcessMessage =
+  | { type: "vcs.changed"; root: string }
   | { type: "settings.changed"; settingsId: string }
   | { type: "hooks.changed"; hooks: string[] }
   | {
@@ -232,6 +268,7 @@ export type PluginProcessMessage =
       subscriptions?: string[];
       providers: PluginProviderMetadata[];
       usageSources?: PluginUsageSourceMetadata[];
+      hasVcsProvider?: boolean;
       hooks?: string[];
       worktreeManager?: PluginWorktreeManagerCapabilities | null;
       tunnelProviders?: PluginTunnelProviderMetadata[];
@@ -434,6 +471,14 @@ export const PluginProcessRequestSchema: z.ZodType<PluginProcessRequest> = z.dis
     z.object({ type: z.literal("hook.cancel"), requestId: z.string() }).strict(),
     z
       .object({
+        type: z.literal("vcs.invoke"),
+        requestId: z.string(),
+        cwd: z.string(),
+        request: VcsInvocationSchema,
+      })
+      .strict(),
+    z
+      .object({
         type: z.enum(["worktree.create", "worktree.remove", "worktree.restore"]),
         requestId: z.string().min(1),
         request: z.unknown(),
@@ -543,6 +588,7 @@ export const PluginProcessMessageSchema: z.ZodType<PluginProcessMessage> = z.dis
   [
     z.object({ type: z.literal("settings.changed"), settingsId: z.string() }).strict(),
     z.object({ type: z.literal("hooks.changed"), hooks: hooksSchema }).strict(),
+    z.object({ type: z.literal("vcs.changed"), root: z.string().min(1) }).strict(),
     z
       .object({
         type: z.literal("worktree_manager.changed"),
@@ -562,6 +608,7 @@ export const PluginProcessMessageSchema: z.ZodType<PluginProcessMessage> = z.dis
         subscriptions: z.array(z.string()).optional(),
         providers: z.array(providerMetadataSchema),
         usageSources: z.array(usageSourceMetadataSchema).optional(),
+        hasVcsProvider: z.boolean().optional(),
         hooks: hooksSchema.optional(),
         worktreeManager: worktreeManagerCapabilitiesSchema.nullable().optional(),
         tunnelProviders: z.array(tunnelProviderMetadataSchema).optional(),

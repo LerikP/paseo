@@ -32,6 +32,15 @@ export function createNoopWorkspaceGitService(
   overrides: Partial<WorkspaceGitService> = {},
 ): WorkspaceGitService {
   const service: WorkspaceGitService = {
+    resolveVcsProvider: async () => null,
+    resolveCommands: async () => ({
+      commit: async () => {},
+      discard: async () => {},
+      setStaged: async () => {},
+      push: async () => {},
+      pull: async () => {},
+    }),
+    history: async () => ({ baseRef: null, commits: [] }),
     registerWorkspace: () => ({
       unsubscribe: () => {},
     }),

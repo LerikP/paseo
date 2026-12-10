@@ -1,3 +1,4 @@
+import { canQueryCheckoutForge } from "@/git/checkout-capabilities";
 import {
   AdaptiveWorkspaceChrome,
   type WorkspaceCompactHeaderTabs,
@@ -646,6 +647,7 @@ interface WorkspaceHeaderFields {
   workspaceHeaderSubtitle: string;
   isWorkspaceHeaderSubtitleDistinct: boolean;
   isGitCheckout: boolean;
+  supportsChanges: boolean;
   currentBranchName: string | null;
 }
 
@@ -665,6 +667,7 @@ function buildWorkspaceHeaderCheckoutState(input: {
     checkout: {
       isGit: input.data.isGit,
       currentBranch: input.data.currentBranch,
+      vcs: input.data.isGit ? undefined : input.data.vcs,
     },
   };
 }
@@ -681,6 +684,7 @@ function deriveWorkspaceHeaderFields(input: {
       workspaceHeaderSubtitle: "",
       isWorkspaceHeaderSubtitleDistinct: false,
       isGitCheckout: false,
+      supportsChanges: false,
       currentBranchName: null,
     };
   }
@@ -690,6 +694,7 @@ function deriveWorkspaceHeaderFields(input: {
     workspaceHeaderSubtitle: renderState.subtitle,
     isWorkspaceHeaderSubtitleDistinct: renderState.isSubtitleDistinct,
     isGitCheckout: renderState.isGitCheckout,
+    supportsChanges: renderState.supportsChanges,
     currentBranchName: renderState.currentBranchName,
   };
 }
@@ -1324,7 +1329,7 @@ function WorkspaceScreenContent({
     workspaceHeaderTitle,
     workspaceHeaderSubtitle,
     isWorkspaceHeaderSubtitleDistinct,
-    isGitCheckout,
+    supportsChanges,
     currentBranchName,
   } = deriveWorkspaceHeaderFields({
     workspace: workspaceDescriptor,
@@ -1341,7 +1346,7 @@ function WorkspaceScreenContent({
     serverId: normalizedServerId,
     cwd: workspaceDirectory,
     workspaceActive: isRouteFocused,
-    isGit: isGitCheckout,
+    canReview: canQueryCheckoutForge(checkoutQuery.data),
     layoutMode,
     explorerOpen: isExplorerSidebarShowing,
   });
@@ -2364,7 +2369,7 @@ function WorkspaceScreenContent({
           handleCreateBrowserTab({ paneId });
           return;
         case "paseo/workspace.tab.target.changes":
-          if (persistenceKey && isGitCheckout) {
+          if (persistenceKey && supportsChanges) {
             openExplorerSidebarView({
               isCompact: isMobile,
               workspaceKey: persistenceKey,
@@ -2389,7 +2394,7 @@ function WorkspaceScreenContent({
       focusedPaneTabState.pane?.id,
       handleCreateBrowserTab,
       handleCreateDraftTab,
-      isGitCheckout,
+      supportsChanges,
       isMobile,
       persistenceKey,
     ],
@@ -2970,7 +2975,7 @@ function WorkspaceScreenContent({
   const showCreateBrowserTab = getIsElectron();
   const newTabLauncher = useMemo<NewTabLauncher>(
     () => ({
-      showChanges: isGitCheckout,
+      showChanges: supportsChanges,
       showPullRequest: hasPullRequest,
       showBrowser: showCreateBrowserTab,
       terminalDisabled: createTerminalDisabled,
@@ -2979,7 +2984,7 @@ function WorkspaceScreenContent({
     [
       createTerminalDisabled,
       hasPullRequest,
-      isGitCheckout,
+      supportsChanges,
       launchWorkspaceTab,
       showCreateBrowserTab,
     ],

@@ -29,7 +29,7 @@ export interface PullRequestText {
  * commit/PR commands and asks this for the wording when the user left it blank.
  */
 export interface GitMetadataGenerator {
-  generateCommitMessage(cwd: string): Promise<string>;
+  generateCommitMessage(cwd: string, options?: { stagedOnly: boolean }): Promise<string>;
   generatePullRequestText(cwd: string, baseRef?: string): Promise<PullRequestText>;
 }
 
@@ -144,10 +144,14 @@ export function createGitMetadataGenerator(deps: {
   }
 
   return {
-    async generateCommitMessage(cwd) {
+    async generateCommitMessage(cwd, options) {
       const prompt = await buildPromptForDiff({
         cwd,
-        diffOptions: { mode: "uncommitted", includeStructured: true },
+        diffOptions: {
+          mode: "uncommitted",
+          includeStructured: true,
+          ...(options?.stagedOnly && { stagedOnly: true }),
+        },
         maxPatchChars: MAX_COMMIT_PATCH_CHARS,
         contract: "Write a concise git commit message for the changes below.",
         styleConfigKey: "commitMessage",

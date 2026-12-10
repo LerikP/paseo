@@ -2920,6 +2920,11 @@ export const CheckoutDiscardChangesRequestSchema = z.object({
   requestId: z.string(),
 });
 
+export const CheckoutSetStagedRequestSchema = CheckoutDiscardChangesRequestSchema.extend({
+  type: z.literal("checkout.staging.update.request"),
+  staged: z.boolean(),
+});
+
 export const CheckoutPrCreateRequestSchema = z.object({
   type: z.literal("checkout_pr_create_request"),
   cwd: z.string(),
@@ -4089,6 +4094,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   CheckoutPushRequestSchema,
   CheckoutRefreshRequestSchema,
   CheckoutDiscardChangesRequestSchema,
+  CheckoutSetStagedRequestSchema,
   CheckoutPrCreateRequestSchema,
   CheckoutPrMergeRequestSchema,
   CheckoutForgeSetAutoMergeRequestSchema,
@@ -4644,6 +4650,7 @@ export const ServerInfoStatusPayloadSchema = z
         fsEntryDuplicate: z.boolean().optional(),
         // COMPAT(checkoutDiscardChanges): added in v0.3.0, remove gate after 2027-02-08.
         checkoutDiscardChanges: z.boolean().optional(),
+        checkoutStaging: z.boolean().optional(),
         checkoutDiffAll: z.boolean().optional(),
         // COMPAT(agentProfiles): added in v0.3.2, remove gate after 2027-02-11.
         // An older daemon parses its persisted config strictly, so writing
@@ -4796,10 +4803,38 @@ export const ArtifactMessageSchema = z.object({
   }),
 });
 
+export const WorkspaceVcsCheckoutSchema = z.object({
+  providerId: z.string().min(1),
+  capabilities: z.array(z.string()).optional(),
+  root: z.string().min(1),
+  forge: z.string().min(1).optional(),
+});
+export type WorkspaceVcsCheckout = z.infer<typeof WorkspaceVcsCheckoutSchema>;
+
+export const WorkspaceVcsStatusSchema = z.object({
+  branch: z.string().nullable(),
+  dirty: z.boolean(),
+  baseRef: z.string().optional(),
+  aheadBehind: z
+    .object({ ahead: z.number().int().nonnegative(), behind: z.number().int().nonnegative() })
+    .optional(),
+  diffStat: z
+    .object({
+      additions: z.number().int().nonnegative(),
+      deletions: z.number().int().nonnegative(),
+    })
+    .optional(),
+});
+export type WorkspaceVcsStatus = z.infer<typeof WorkspaceVcsStatusSchema>;
+export const WorkspaceVcsRuntimeSchema = WorkspaceVcsCheckoutSchema.extend({
+  status: WorkspaceVcsStatusSchema.optional(),
+});
+
 export const ProjectCheckoutLiteNotGitPayloadSchema = z
   .object({
     cwd: z.string(),
     isGit: z.literal(false),
+    vcs: WorkspaceVcsCheckoutSchema.optional(),
     currentBranch: z.null(),
     remoteUrl: z.null(),
     worktreeRoot: z.null().optional(),
@@ -4957,6 +4992,7 @@ export const WorkspaceGitHubRuntimePayloadSchema = z
 
 export const WorkspaceDescriptorPayloadSchema = z
   .object({
+    vcs: WorkspaceVcsRuntimeSchema.optional(),
     // Informational creation ancestry; independent of placement and lifecycle.
     parentWorkspaceId: z.string().optional(),
     id: z.string(),
@@ -6449,6 +6485,7 @@ const CheckoutStatusCommonSchema = z.object({
 });
 
 const CheckoutStatusNotGitSchema = CheckoutStatusCommonSchema.extend({
+  vcs: WorkspaceVcsRuntimeSchema.optional(),
   isGit: z.literal(false),
   isPaseoOwnedWorktree: z.literal(false),
   repoRoot: z.null(),
@@ -6785,6 +6822,10 @@ export const CheckoutDiscardChangesResponseSchema = z.object({
     error: CheckoutErrorSchema.nullable(),
     requestId: z.string(),
   }),
+});
+
+export const CheckoutSetStagedResponseSchema = CheckoutDiscardChangesResponseSchema.extend({
+  type: z.literal("checkout.staging.update.response"),
 });
 
 export const CheckoutCommitsListResponseSchema = z.object({
@@ -8570,6 +8611,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   CheckoutPushResponseSchema,
   CheckoutRefreshResponseSchema,
   CheckoutDiscardChangesResponseSchema,
+  CheckoutSetStagedResponseSchema,
   CheckoutPrCreateResponseSchema,
   CheckoutPrMergeResponseSchema,
   CheckoutForgeSetAutoMergeResponseSchema,

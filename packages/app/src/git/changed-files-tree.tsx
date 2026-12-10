@@ -114,6 +114,7 @@ export function ChangedFilesTree({
           onReveal={mode.onReveal}
           revealTargetName={mode.revealTargetName}
           onDownload={mode.onDownload}
+          onSetStaged={mode.onSetStaged}
           onDuplicate={mode.onDuplicate}
           onRevert={mode.onRevert}
           testID={`diff-tree-file-${item.fileIndex}`}

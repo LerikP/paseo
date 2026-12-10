@@ -1,7 +1,9 @@
+import { providerComparisonBase } from "./diff/provider.js";
 import type pino from "pino";
 import type { SubscribeCheckoutDiffRequest, SessionOutboundMessage } from "./messages.js";
 import type { WorkspaceGitService } from "./workspace-git-service.js";
 import type { WorkspaceRuntimeStore } from "./workspace-runtime-store/index.js";
+import type { WorkspaceVcsProvider } from "./workspace-vcs-provider.js";
 import { DiffReadError, DiffSubscriptions, type CommitFileRead } from "./diff/index.js";
 import {
   DiffOpcode,
@@ -44,17 +46,21 @@ export interface CheckoutDiffSubscription {
 export class CheckoutDiffManager {
   readonly streams: DiffSubscriptions;
   private readonly paseoHome: string;
+  private readonly resolveProvider?: (cwd: string) => Promise<WorkspaceVcsProvider | null>;
   constructor(options: {
     logger: pino.Logger;
     paseoHome: string;
     workspaceGitService: Pick<WorkspaceGitService, "requestWorkingTreeWatch">;
     workspaceRuntimeStore: WorkspaceRuntimeStore;
+    resolveVcsProvider?: (cwd: string) => Promise<WorkspaceVcsProvider | null>;
   }) {
     this.streams = new DiffSubscriptions(
       options.workspaceGitService,
       options.logger.child({ module: "checkout-diff" }),
+      options.resolveVcsProvider,
     );
     this.paseoHome = options.paseoHome;
+    this.resolveProvider = options.resolveVcsProvider;
   }
   readCommitFile(input: CommitFileRead) {
     return this.streams.readCommitFile(input);
@@ -130,16 +136,17 @@ export class CheckoutDiffManager {
       }
     };
     try {
-      const baseRef = await resolveCheckoutDiffBase(cwd, params.compare, {
-        paseoHome: this.paseoHome,
-      });
+      const provider = (await this.resolveProvider?.(cwd)) ?? null;
+      const baseRef = provider
+        ? await providerComparisonBase(provider, params.compare)
+        : await resolveCheckoutDiffBase(cwd, params.compare, { paseoHome: this.paseoHome });
       if (!baseRef) return { initial: { cwd, files: [], error: null }, unsubscribe() {} };
       const subscription = await this.streams.subscribe(
         {
           cwd,
           base: { kind: "rev", rev: baseRef },
           checkoutBase:
-            params.compare.mode === "uncommitted"
+            provider || params.compare.mode === "uncommitted"
               ? undefined
               : { compare: params.compare, paseoHome: this.paseoHome },
           head:
@@ -148,6 +155,7 @@ export class CheckoutDiffManager {
           ignoreWhitespace: params.compare.ignoreWhitespace,
         },
         receive,
+        provider,
       );
       const unsubscribe = async () => {
         if (!delivered) {

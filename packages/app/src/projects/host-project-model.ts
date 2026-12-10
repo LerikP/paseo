@@ -65,7 +65,9 @@ export function hostProjectFromWorkspace(input: {
   if (!iconWorkingDir) {
     return null;
   }
-  const canCreate = canCreateWorktreeForProjectKind(input.workspace.projectKind);
+  const canCreate =
+    canCreateWorktreeForProjectKind(input.workspace.projectKind) ||
+    input.workspace.vcs?.capabilities?.includes("worktree");
   return {
     viewKey: createProjectViewKey({
       kind: "placement",

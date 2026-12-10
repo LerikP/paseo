@@ -39,6 +39,20 @@ const NOT_GIT = {
 } satisfies CheckoutStatusPayload;
 
 describe("reading a worktree's archive risk from its host", () => {
+  it("reads local changes and unpublished revisions from a provider worktree", async () => {
+    const host = hostAnswering({
+      ...NOT_GIT,
+      vcs: {
+        providerId: "vcs",
+        root: WORKTREE,
+        status: { branch: "feature", dirty: true, aheadBehind: { ahead: 2, behind: 0 } },
+      },
+    });
+    expect(await readWorktreeArchiveRisk(host, WORKTREE)).toEqual({
+      isDirty: true,
+      aheadOfOrigin: 2,
+    });
+  });
   it("reads uncommitted changes and unpushed commits from the worktree's checkout status", async () => {
     const host = hostAnswering({
       cwd: WORKTREE,

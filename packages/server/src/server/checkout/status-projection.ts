@@ -26,6 +26,7 @@ export function buildCheckoutStatusPayloadFromSnapshot({
 }): CheckoutStatusResponse["payload"] {
   if (!snapshot.git.isGit) {
     return {
+      vcs: snapshot.vcs,
       cwd,
       isGit: false,
       repoRoot: null,

@@ -43,9 +43,9 @@ it.each([
   [true, false, true, true, false],
 ])(
   "budgets discovery independently of tab existence",
-  (workspaceActive, isGit, splitLayout, explorerActive, expected) => {
-    expect(shouldDiscoverPullRequest({ workspaceActive, isGit, splitLayout, explorerActive })).toBe(
-      expected,
-    );
+  (workspaceActive, canReview, splitLayout, explorerActive, expected) => {
+    expect(
+      shouldDiscoverPullRequest({ workspaceActive, canReview, splitLayout, explorerActive }),
+    ).toBe(expected);
   },
 );

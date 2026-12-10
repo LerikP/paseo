@@ -13,7 +13,7 @@ import { CommitRow } from "./commit-row";
 interface CommitsSectionProps {
   serverId: string;
   cwd: string;
-  onCommitPress: (sha: string) => void;
+  onCommitPress?: (sha: string) => void;
   collapsed?: boolean;
   onCollapsedChange?: (collapsed: boolean) => void;
 }
@@ -43,7 +43,7 @@ function CommitsSectionContent({
   onCommitPress,
 }: {
   query: Exclude<CheckoutCommitsQueryResult, { status: "unsupported" }>;
-  onCommitPress: (sha: string) => void;
+  onCommitPress?: (sha: string) => void;
 }) {
   const { t } = useTranslation();
   if (query.status === "error") {

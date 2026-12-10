@@ -23,7 +23,11 @@ import {
 import { tmpdir } from "node:os";
 import { setImmediate } from "node:timers/promises";
 import { TTLCache } from "@isaacs/ttlcache";
-import type { CheckoutCommit, CheckoutCommitFile } from "@getpaseo/protocol/messages";
+import type { VcsHistory } from "@getpaseo/plugin/server";
+import type {
+  CheckoutCommitFile,
+  ParsedDiffFile as CheckoutDiffFile,
+} from "@getpaseo/protocol/messages";
 import { parseGitHubRemoteIdentity, parseGitRemoteLocation } from "@getpaseo/protocol/git-remote";
 import { maxSecuredPlaintextByteLength } from "@getpaseo/relay";
 import type { Logger } from "pino";
@@ -94,6 +98,7 @@ export type GitMutationRefreshReason =
   | "stash-push"
   | "stash-pop"
   | "discard-changes"
+  | "update-staging"
   | "create-worktree";
 
 const DISCARD_CHANGES_TIMEOUT_MS = 120_000;
@@ -234,6 +239,7 @@ interface CheckoutFileChange {
 }
 
 interface CheckoutDiffRefs {
+  stagedOnly?: boolean;
   indexEnv?: { GIT_INDEX_FILE: string };
   baseRef: string;
   targetRef?: string;
@@ -241,6 +247,7 @@ interface CheckoutDiffRefs {
 }
 
 function getCheckoutDiffRefArgs(refs: CheckoutDiffRefs): string[] {
+  if (refs.stagedOnly) return ["--cached", refs.baseRef];
   return [refs.baseRef, ...(refs.targetRef ? [refs.targetRef] : [])];
 }
 
@@ -941,10 +948,11 @@ export type CheckoutStatusGit = CheckoutStatusGitNonPaseo | CheckoutStatusGitPas
 export type CheckoutStatusResult = CheckoutStatus | CheckoutStatusGit;
 
 export type CheckoutDiffResult =
-  | { diff: string; structured?: ParsedDiffFile[]; diffTooLarge?: false }
+  | { diff: string; structured?: CheckoutDiffFile[]; diffTooLarge?: false }
   | { diff: ""; structured: []; diffTooLarge: true };
 
 export interface CheckoutDiffCompare {
+  stagedOnly?: boolean;
   mode: "uncommitted" | "base" | "all";
   baseRef?: string;
   ignoreWhitespace?: boolean;
@@ -2840,10 +2848,7 @@ async function getCheckoutCommitRecords({
   return parseCheckoutCommitRecords(result.stdout);
 }
 
-export interface CheckoutCommitsResult {
-  baseRef: string | null;
-  commits: CheckoutCommit[];
-}
+export type CheckoutCommitsResult = VcsHistory;
 
 async function tryResolveCheckoutCommitsBaseRef(
   cwd: string,
@@ -3782,7 +3787,11 @@ async function resolveCheckoutDiffRefs(
   context: CheckoutContext | undefined,
 ): Promise<CheckoutDiffRefs | null> {
   if (compare.mode === "uncommitted") {
-    return { baseRef: "HEAD", includeUntracked: true };
+    return {
+      baseRef: "HEAD",
+      stagedOnly: compare.stagedOnly,
+      includeUntracked: !compare.stagedOnly,
+    };
   }
   const bestBaseRef = await resolveCheckoutDiffBase(cwd, compare, context);
   if (!bestBaseRef) return null;
@@ -4044,6 +4053,20 @@ export async function commitChanges(
 
 export async function commitAll(cwd: string, message: string): Promise<void> {
   await commitChanges(cwd, { message, addAll: true });
+}
+
+export async function setCheckoutPathsStaged(
+  cwd: string,
+  paths: string[],
+  staged: boolean,
+): Promise<void> {
+  if (paths.length === 0) return;
+  const root = await requireGitWorktreeRoot(cwd);
+  const args = staged ? ["add", "-A"] : ["reset", "-q"];
+  await runGitCommand(["--literal-pathspecs", ...args, "--", ...paths], {
+    cwd: root,
+    timeout: 120_000,
+  });
 }
 
 export async function discardChanges(cwd: string, pathspecs: string[]): Promise<void> {

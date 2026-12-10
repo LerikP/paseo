@@ -92,6 +92,8 @@ describe("createGitMetadataGenerator", () => {
     expect(generateCalls[0].prompt).toContain("Write a concise git commit message");
     expect(generateCalls[0].prompt).toContain("M\tsrc/foo.ts\t(+3 -1)");
     expect(generateCalls[0].prompt).toContain("diff --git a/src/foo.ts");
+    await generator.generateCommitMessage("/repo", { stagedOnly: true });
+    expect(diffCalls[1]?.options).toMatchObject({ stagedOnly: true });
   });
 
   it("generateCommitMessage falls back to a default message when generation exhausts its providers", async () => {

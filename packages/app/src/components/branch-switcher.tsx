@@ -18,6 +18,7 @@ interface BranchSwitcherProps {
   workspaceId: string;
   workspaceDirectory: string | null;
   isGitCheckout: boolean;
+  canSwitchBranch: boolean;
   testID?: string;
 }
 
@@ -32,6 +33,7 @@ export function BranchSwitcher({
   workspaceId,
   workspaceDirectory,
   isGitCheckout,
+  canSwitchBranch,
   testID = "workspace-header-branch-switcher",
 }: BranchSwitcherProps) {
   const { t } = useTranslation();
@@ -56,6 +58,7 @@ export function BranchSwitcher({
     workspaceDirectory,
     currentBranchName,
     isGitCheckout,
+    canSwitchBranch,
     isConnected,
     toast,
     queryClient,
@@ -101,6 +104,8 @@ export function BranchSwitcher({
     return null;
   }
 
+  if (!canSwitchBranch) return <Text style={styles.branch}>{currentBranchName}</Text>;
+
   return (
     <View ref={anchorRef} collapsable={false} style={styles.anchor}>
       <Tooltip delayDuration={300} enabledOnDesktop enabledOnMobile={false}>
@@ -144,6 +149,7 @@ export function BranchSwitcher({
 }
 
 const styles = StyleSheet.create((theme) => ({
+  branch: { color: theme.colors.foregroundMuted, fontSize: theme.fontSize.sm },
   anchor: {
     flexShrink: 1,
     minWidth: 0,

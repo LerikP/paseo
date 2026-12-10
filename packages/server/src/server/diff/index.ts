@@ -1,12 +1,11 @@
+import { createGitVcsProvider } from "../checkout/git-provider.js";
 import type { Logger } from "pino";
 import { TOTAL_DIFF_MAX_BYTES } from "../../utils/checkout-git.js";
-import { DEFAULT_MAX_OUTPUT_BYTES, runGitCommand } from "../../utils/run-git-command.js";
 import { expandTilde, createRealpathAwarePathMatcher } from "../../utils/path.js";
 import { packBodies } from "./batches.js";
 import { setImmediate } from "node:timers/promises";
 import {
   DiffOpcode,
-  materializeDiffFile,
   type DiffFrame,
   type DiffEntry,
   type DiffBody,
@@ -19,7 +18,6 @@ import type {
 } from "@getpaseo/protocol/messages";
 import type { WorkspaceGitService } from "../workspace-git-service.js";
 import {
-  listComparison,
   isMovingRevision,
   validateCompare,
   worktreeRoot,
@@ -29,6 +27,8 @@ import {
   type ComparisonRevisions,
 } from "./git.js";
 import { DiffDependencyObserver, type DiffDependencySubscription } from "./dependencies.js";
+import type { WorkspaceVcsProvider } from "../workspace-vcs-provider.js";
+import { readProviderComparison, type WorkspaceComparison } from "./provider.js";
 
 interface RecordCache {
   identity: string;
@@ -41,6 +41,7 @@ interface Listener {
   delivery: Promise<void>;
 }
 interface Target {
+  provider: WorkspaceVcsProvider | null;
   key: string;
   compare: Compare;
   listeners: Set<Listener>;
@@ -73,6 +74,7 @@ export interface DiffSubscription {
   release(): Promise<void>;
 }
 export class DiffSubscriptions {
+  private readonly git = createGitVcsProvider({});
   private targets = new Map<string, Target>();
   private dependencies: DiffDependencyObserver;
   private computations = 0;
@@ -80,6 +82,7 @@ export class DiffSubscriptions {
   constructor(
     workspaceGit: Pick<WorkspaceGitService, "requestWorkingTreeWatch">,
     logger?: Pick<Logger, "warn">,
+    private readonly resolveProvider?: (cwd: string) => Promise<WorkspaceVcsProvider | null>,
   ) {
     this.dependencies = new DiffDependencyObserver(workspaceGit, logger);
   }
@@ -96,41 +99,33 @@ export class DiffSubscriptions {
   }
   async readCommitFile(input: CommitFileRead): Promise<ParsedDiffFile | null> {
     input.signal?.throwIfAborted();
-    const cwd = await worktreeRoot(expandTilde(input.cwd));
-    const result = await runGitCommand(
-      ["rev-list", "--parents", "--max-count=1", "--end-of-options", input.sha],
-      { cwd },
-    );
-    const [head, parent] = result.stdout.trim().split(" ");
-    if (!head) throw new DiffReadError("REF_NOT_FOUND", `Revision not found: ${input.sha}`);
-    const base: DiffEndpoint = parent ? { kind: "rev", rev: parent } : { kind: "empty" };
-    const comparison = await listComparison({ cwd, base, head: { kind: "rev", rev: head } });
-    try {
+    const directory = expandTilde(input.cwd);
+    const provider = await this.resolveProvider?.(directory);
+    if (provider) {
+      const file = await provider.commitFile(input.sha, input.path);
       input.signal?.throwIfAborted();
-      const file = comparison.files.find((candidate) => candidate.entry.path === input.path);
-      if (!file || file.entry.content === "binary") return null;
-      comparison.selectBodies(new Set([file.entry.path]));
-      const record = await comparison.read(file, { maxPatchBytes: DEFAULT_MAX_OUTPUT_BYTES });
-      input.signal?.throwIfAborted();
-      return materializeDiffFile(
-        file.entry,
-        record.kind === "ready" ? record.body : null,
-        record.kind === "too_large",
-      );
-    } finally {
-      await comparison.close();
+      return file;
     }
+    return this.git.commitFile(directory, input.sha, input.path, input.signal);
   }
-  async subscribe(compare: Compare, emit: Listener["emit"]): Promise<DiffSubscription> {
+  async subscribe(
+    compare: Compare,
+    emit: Listener["emit"],
+    selected?: WorkspaceVcsProvider | null,
+  ): Promise<DiffSubscription> {
     validateCompare(compare);
+    const cwd = expandTilde(compare.cwd);
+    const provider =
+      selected === undefined ? ((await this.resolveProvider?.(cwd)) ?? null) : selected;
     compare = {
       ...compare,
-      cwd: await worktreeRoot(expandTilde(compare.cwd)),
+      cwd: provider?.checkout.root ?? (await worktreeRoot(cwd)),
       mergeBase: compare.mergeBase === true,
       ignoreWhitespace: compare.ignoreWhitespace === true,
       highlight: compare.highlight !== false,
     };
     const key = JSON.stringify([
+      provider?.checkout.providerId,
       compare.cwd,
       compare.checkoutBase
         ? ["checkout", JSON.stringify(compare.checkoutBase)]
@@ -143,6 +138,7 @@ export class DiffSubscriptions {
     let target = this.targets.get(key);
     if (!target) {
       target = {
+        provider,
         key,
         compare,
         listeners: new Set(),
@@ -167,27 +163,31 @@ export class DiffSubscriptions {
       this.targets.set(key, target);
       const captured = target;
       try {
-        target.opening = this.dependencies
-          .declareDependencies(
-            {
-              cwd: compare.cwd,
-              movingRevision: [compare.base, compare.head].some(
-                (endpoint) => endpoint.kind === "rev" && isMovingRevision(endpoint.rev),
-              ),
-              checkoutBase: compare.checkoutBase,
-              getRevisions: () => captured.revisions,
-              index: compare.base.kind === "index" || compare.head.kind !== "rev",
-              worktree: compare.head.kind === "worktree",
-            },
-            (kind) => {
-              if (kind === "interpretation") this.invalidateInterpretation(captured);
-              else this.invalidate(captured);
-            },
-          )
-          .then((dependencies) => {
-            captured.dependencies = dependencies;
-            return undefined;
-          });
+        if (provider) {
+          const unsubscribe = provider.onChange(() => this.invalidate(captured));
+          target.dependencies = { release: async () => unsubscribe(), isPolling: () => false };
+        } else
+          target.opening = this.dependencies
+            .declareDependencies(
+              {
+                cwd: compare.cwd,
+                movingRevision: [compare.base, compare.head].some(
+                  (endpoint) => endpoint.kind === "rev" && isMovingRevision(endpoint.rev),
+                ),
+                checkoutBase: compare.checkoutBase,
+                getRevisions: () => captured.revisions,
+                index: compare.base.kind === "index" || compare.head.kind !== "rev",
+                worktree: compare.head.kind === "worktree",
+              },
+              (kind) => {
+                if (kind === "interpretation") this.invalidateInterpretation(captured);
+                else this.invalidate(captured);
+              },
+            )
+            .then((dependencies) => {
+              captured.dependencies = dependencies;
+              return undefined;
+            });
       } catch (error) {
         this.targets.delete(key);
         throw error;
@@ -235,7 +235,9 @@ export class DiffSubscriptions {
   async invalidateForCwd(cwd: string): Promise<void> {
     let root: string;
     try {
-      root = await worktreeRoot(expandTilde(cwd));
+      const directory = expandTilde(cwd);
+      root =
+        (await this.resolveProvider?.(directory))?.checkout.root ?? (await worktreeRoot(directory));
     } catch (error) {
       if (error instanceof DiffReadError && error.code === "NOT_GIT_REPO") return;
       throw error;
@@ -332,13 +334,15 @@ export class DiffSubscriptions {
     do {
       target.dirty = false;
       const revision = ++target.revision;
-      let comparison: Comparison | null = null;
+      let comparison: WorkspaceComparison | null = null;
       let began = false;
       try {
         this.computations++;
         const revisions: ComparisonRevisions = { refs: new Map() };
         target.revisions = revisions;
-        comparison = await listComparison(target.compare, revisions);
+        comparison = target.provider
+          ? await readProviderComparison(target.provider, target.compare)
+          : await this.git.openComparison(target.compare, revisions);
         target.checkInterpretation = comparison.hasInterpretationChanged;
         const resolved = {
           baseSha: comparison.baseSha,
@@ -418,7 +422,7 @@ export class DiffSubscriptions {
   }
   private async *readBodies(
     target: Target,
-    comparison: Comparison,
+    comparison: WorkspaceComparison,
     entries: DiffEntry[],
     state: { cache: Map<string, RecordCache>; omitted: string[]; total: number },
   ): AsyncGenerator<DiffBody> {

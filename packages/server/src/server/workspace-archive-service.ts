@@ -1,3 +1,4 @@
+import { removeProviderWorktree } from "./checkout/provider-worktree.js";
 import { commandRunHook } from "./command-run-hook.js";
 import type { PluginLifecycle } from "./plugins/lifecycle/index.js";
 import { resolve } from "node:path";
@@ -38,6 +39,7 @@ export type ActiveWorkspaceRef = Pick<
   PersistedWorkspaceRecord,
   "workspaceId" | "cwd" | "kind" | "worktreeRoot" | "isPaseoOwnedWorktree" | "mainRepoRoot"
 > & {
+  vcs?: PersistedWorkspaceRecord["vcs"];
   worktreeManagerPluginId?: string | null;
   untrustedSource?: PersistedWorkspaceRecord["untrustedSource"];
 };
@@ -49,7 +51,8 @@ export interface ArchiveDependencies {
   worktreeManagers?: Pick<PluginWorktreeManagerRuntime, "removeWorktree">;
   workspaceArchiveOperations?: Pick<WorkspaceArchiveOperations, "withCheckout">;
   github: ForgeService;
-  workspaceGitService: Pick<WorkspaceGitService, "getSnapshot" | "invalidateWorktrees">;
+  workspaceGitService: Pick<WorkspaceGitService, "getSnapshot" | "invalidateWorktrees"> &
+    Partial<Pick<WorkspaceGitService, "resolveVcsProvider">>;
   agentManager: Pick<AgentManager, "listAgents" | "getAgent" | "archiveAgent" | "archiveSnapshot">;
   agentStorage: Pick<AgentStorage, "listByWorkspace">;
   // Resolves the worktree at a path to its workspaceId for archive-by-path. The
@@ -124,6 +127,7 @@ export async function requireActiveWorkspaceForArchive(
 }
 
 interface BackingDirectory {
+  vcs?: PersistedWorkspaceRecord["vcs"];
   path: string;
   isPaseoOwnedWorktree: boolean;
   // True when the directory backs a worktree workspace (or a worktree-scope
@@ -447,6 +451,7 @@ async function resolveWorkspaceBackingDirectory(
       isPaseoOwnedWorktree: true,
       expectsPaseoOwnership: true,
       registryProven: true,
+      vcs: workspace.vcs,
       mainRepoRoot: workspace.mainRepoRoot,
       paseoWorktreesRoot: null,
       worktreeManagerPluginId,
@@ -630,20 +635,35 @@ async function maybeRemoveDirectory(
   // a workspace whose teardown hooks fired; that beats deleting what the user asked to keep.
   request.checkpoint();
   try {
-    await deletePaseoWorktree({
-      cwd: backing.mainRepoRoot,
-      worktreePath: backing.path,
-      teardownCwds: [],
-      worktreesRoot: backing.paseoWorktreesRoot ?? undefined,
-      paseoHome: dependencies.paseoHome,
-      worktreesBaseRoot: dependencies.paseoWorktreesBaseRoot,
-      registryProven: backing.registryProven,
-      worktreeManagers: dependencies.worktreeManagers,
-      worktreeManagerPluginId: backing.worktreeManagerPluginId,
-      removeReason: "archive",
-      force: request.force,
-      untrusted: untrustedBacking,
-    });
+    if (backing.vcs) {
+      if (!backing.registryProven || backing.worktreeManagerPluginId !== backing.vcs.providerId)
+        throw new Error("Missing provider worktree ownership");
+      await removeProviderWorktree({
+        vcs: backing.vcs,
+        path: backing.path,
+        source: backing.mainRepoRoot,
+        reason: "archive",
+        force: request.force,
+        untrusted: untrustedBacking,
+        managers: dependencies.worktreeManagers,
+        resolveProvider: (cwd) =>
+          dependencies.workspaceGitService.resolveVcsProvider?.(cwd) ?? Promise.resolve(null),
+      });
+    } else
+      await deletePaseoWorktree({
+        cwd: backing.mainRepoRoot,
+        worktreePath: backing.path,
+        teardownCwds: [],
+        worktreesRoot: backing.paseoWorktreesRoot ?? undefined,
+        paseoHome: dependencies.paseoHome,
+        worktreesBaseRoot: dependencies.paseoWorktreesBaseRoot,
+        registryProven: backing.registryProven,
+        worktreeManagers: dependencies.worktreeManagers,
+        worktreeManagerPluginId: backing.worktreeManagerPluginId,
+        removeReason: "archive",
+        force: request.force,
+        untrusted: untrustedBacking,
+      });
     dependencies.workspaceGitService.invalidateWorktrees();
     dependencies.github.invalidate({ cwd: backing.path });
     return { removedDirectory: true };
@@ -893,6 +913,7 @@ export async function archivePersistedWorkspaceRecord(input: {
   workspaceRegistry: Pick<WorkspaceRegistry, "get" | "archive">;
   archivedAt?: string;
   context?: WorkspaceArchiveContext;
+  resolveProvider?: WorkspaceGitService["resolveVcsProvider"];
 }): Promise<PersistedWorkspaceRecord | null> {
   const existingWorkspace = await input.workspaceRegistry.get(input.workspaceId);
   if (!existingWorkspace) {
@@ -905,12 +926,19 @@ export async function archivePersistedWorkspaceRecord(input: {
 
   const archivedAt = input.archivedAt ?? new Date().toISOString();
   let head: string | null = null;
-  if (existingWorkspace.kind === "worktree") {
+  let branch: string | null | undefined;
+  if (existingWorkspace.vcs && existingWorkspace.isPaseoOwnedWorktree) {
+    const owner = await input.resolveProvider?.(existingWorkspace.cwd);
+    if (owner?.checkout.providerId === existingWorkspace.vcs.providerId)
+      branch = (await owner.status())?.branch;
+  }
+  if (existingWorkspace.kind === "worktree" && !existingWorkspace.vcs) {
     const cwd = existingWorkspace.worktreeRoot ?? existingWorkspace.cwd;
     head = await readWorktreeHeadReference(cwd);
   }
   await input.workspaceRegistry.archive(input.workspaceId, archivedAt, {
     ...input.context,
+    ...(branch !== undefined && { branch }),
     ...(head ? { head } : {}),
   });
 

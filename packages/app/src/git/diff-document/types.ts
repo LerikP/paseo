@@ -40,6 +40,7 @@ export interface WorkingDiffMode {
   onDownload?: (path: string) => void;
   onDuplicate?: (path: string) => void;
   onRevert?: (path: string, oldPath?: string) => void;
+  onSetStaged?: (paths: string[], staged: boolean) => void;
 }
 
 export type DiffDocumentProps = DiffDocumentBaseProps &

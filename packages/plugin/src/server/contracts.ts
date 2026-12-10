@@ -8,6 +8,7 @@ import type { PluginLifecycleRegistration } from "./lifecycle.js";
 import type { PluginNotifications } from "./notifications.js";
 import type { TunnelProviderRegistration } from "./tunnel.js";
 import type { WorktreeManagerRegistration } from "./worktree.js";
+import type { VcsProviderRegistration } from "./vcs.js";
 
 export interface PluginHandlerContext {
   paseo: PaseoApi;
@@ -74,6 +75,7 @@ export interface PluginServerContext extends PluginLifecycleRegistration {
   ): void;
   registerProvider(provider: ProviderRegistration): void;
   registerUsageSource(source: UsageSourceRegistration): void;
+  registerVcsProvider(provider: VcsProviderRegistration): { changed(root: string): void };
   registerWorktreeManager(manager: WorktreeManagerRegistration): () => void;
   registerTunnelProvider(provider: TunnelProviderRegistration): () => void;
   notifications: PluginNotifications;

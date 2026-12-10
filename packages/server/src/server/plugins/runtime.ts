@@ -33,6 +33,7 @@ import { z } from "zod";
 import { validateBeforeRequest, validateBeforeResult } from "./lifecycle/index.js";
 import { fork } from "node:child_process";
 import path from "node:path";
+import { isPathInsideRoot, normalizePathForIdentity } from "../../utils/path.js";
 import { fileURLToPath } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
 import type pino from "pino";
@@ -46,6 +47,13 @@ import {
   type ProviderInput,
 } from "@getpaseo/plugin/server/provider";
 import type { PluginLogEntry } from "@getpaseo/protocol/messages";
+import {
+  BranchSuggestionsResponseSchema,
+  CheckoutCommitsListResponseSchema,
+  CheckoutDiffGetResponseSchema,
+  WorkspaceVcsStatusSchema,
+} from "@getpaseo/protocol/messages";
+import type { WorkspaceVcsProvider } from "../workspace-vcs-provider.js";
 import { compileDirectoryPlugin } from "./compiler.js";
 import type { PluginRequirements } from "@getpaseo/protocol/messages";
 import type {
@@ -55,6 +63,7 @@ import type {
   PluginTunnelProviderMetadata,
   PluginUsageSourceMetadata,
   PluginWorktreeManagerCapabilities,
+  VcsInvocation,
 } from "./plugin-process-protocol.js";
 import {
   PluginProcessMessageSchema,
@@ -74,6 +83,22 @@ import {
 } from "./notifications.js";
 
 const REQUEST_TIMEOUT_MS = 30_000;
+const historyPayload = CheckoutCommitsListResponseSchema.shape.payload.shape;
+const vcsHistorySchema = z.object({
+  baseRef: historyPayload.baseRef,
+  commits: historyPayload.commits.element.required({ isOnBase: true }).array(),
+});
+const vcsBranchesSchema = BranchSuggestionsResponseSchema.shape.payload.shape.branchDetails
+  .unwrap()
+  .element.required({ hasLocal: true, hasRemote: true })
+  .array();
+const vcsCheckoutSchema = z
+  .object({
+    root: z.string().refine((value) => path.isAbsolute(value), "Expected absolute checkout root"),
+    capabilities: z.array(z.string()),
+    forge: z.string().min(1).optional(),
+  })
+  .nullable();
 const WORKTREE_MANAGER_TIMEOUT_MS = 120_000;
 const TOOL_CALL_TIMEOUT_MS = 10 * 60_000;
 
@@ -97,7 +122,7 @@ export interface PluginWorktreeManagerRuntime {
   }): boolean;
   createWorktree(
     request: PluginWorktreeCreateInput,
-    options?: { signal?: AbortSignal },
+    options?: { preferredPluginId?: string; signal?: AbortSignal },
   ): Promise<{ pluginId: string; path: string } | null>;
   removeWorktree(
     request: PluginWorktreeRemoveRequest,
@@ -156,6 +181,7 @@ interface LoadedPlugin {
   subscriptionMethods: ReadonlySet<string>;
   subscriptions: Map<string, BufferedPluginSubscription>;
   hooks: string[];
+  hasVcsProvider: boolean;
   worktreeManager: PluginWorktreeManagerCapabilities | null;
   providers: readonly PluginProviderMetadata[];
   usageSources: readonly PluginUsageSourceMetadata[];
@@ -400,6 +426,7 @@ export class PluginRuntime {
   private readonly spawnChild: () => PluginChild;
   private sessionHost: PluginPaseoSessionHost | null;
   private readonly listeners = new Set<(pluginId: string, error?: string) => void>();
+  private readonly vcsListeners = new Set<(pluginId: string, root: string) => void>();
   private readonly unexpectedExitListeners = new Set<(pluginId: string, reason: string) => void>();
   private readonly notifications: PluginNotificationDispatcher;
   /** What `agent.open.before` plugins attached to each live session. */
@@ -925,6 +952,112 @@ export class PluginRuntime {
     return request;
   }
 
+  async resolveVcsProvider(
+    cwd: string,
+    preferredPluginId?: string,
+  ): Promise<WorkspaceVcsProvider | null> {
+    const providers = [...this.plugins.values()]
+      .filter(
+        (plugin) =>
+          plugin.hasVcsProvider && (!preferredPluginId || plugin.id === preferredPluginId),
+      )
+      .sort((left, right) => left.id.localeCompare(right.id));
+    for (const plugin of providers) {
+      const detect = async (loaded: LoadedPlugin) => {
+        const result = vcsCheckoutSchema.parse(
+          await this.request(loaded, {
+            type: "vcs.invoke",
+            request: { operation: "detect" },
+            requestId: randomUUID(),
+            cwd,
+          }),
+        );
+        if (
+          result &&
+          !isPathInsideRoot(normalizePathForIdentity(result.root), normalizePathForIdentity(cwd))
+        ) {
+          throw new Error(
+            `Workspace ${cwd} is outside the root reported by VCS provider ${plugin.id}: ${result.root}`,
+          );
+        }
+        return result;
+      };
+      const checkout = await detect(plugin);
+      if (!checkout) continue;
+      let owner = plugin;
+      const invoke = async (request: VcsInvocation) => {
+        const current = this.plugins.get(plugin.id);
+        if (!current?.hasVcsProvider) throw new Error(`VCS provider is unavailable: ${plugin.id}`);
+        if (current !== owner) {
+          const reopened = await detect(current);
+          if (reopened?.root !== checkout.root)
+            throw new Error(`Checkout is unavailable: ${checkout.root}`);
+          owner = current;
+        }
+        return this.request(current, {
+          type: "vcs.invoke",
+          request,
+          requestId: randomUUID(),
+          cwd: checkout.root,
+        });
+      };
+      return {
+        checkout: {
+          ...checkout,
+          providerId: plugin.id,
+          capabilities:
+            plugin.worktreeManager?.hasRemove && checkout.capabilities.includes("status")
+              ? [...checkout.capabilities, "worktree"]
+              : checkout.capabilities,
+        },
+        switchBranch: async (branch) =>
+          z
+            .object({ source: z.enum(["local", "remote"]) })
+            .parse(await invoke({ operation: "switchBranch", branch })),
+        renameBranch: async (branch) =>
+          z
+            .object({ currentBranch: z.string() })
+            .parse(await invoke({ operation: "renameBranch", branch })),
+        commitFile: async (revision, filePath) =>
+          CheckoutDiffGetResponseSchema.shape.payload.shape.files.element
+            .nullable()
+            .parse(await invoke({ operation: "commitFile", revision, path: filePath })),
+        discard: async (paths) => {
+          await invoke({ operation: "discard", paths });
+        },
+        setStaged: async (paths, staged) => {
+          await invoke({ operation: "setStaged", paths, staged });
+        },
+        commit: async (options) => {
+          await invoke({ operation: "commit", options });
+        },
+        push: async () => {
+          await invoke({ operation: "push" });
+        },
+        pull: async () => {
+          await invoke({ operation: "pull" });
+        },
+        onChange: (listener) => {
+          const receive = (id: string, root: string) => {
+            if (id === plugin.id && checkout.root === root) listener();
+          };
+          this.vcsListeners.add(receive);
+          return () => this.vcsListeners.delete(receive);
+        },
+        status: async () =>
+          WorkspaceVcsStatusSchema.nullable().parse(await invoke({ operation: "status" })),
+        history: async () => vcsHistorySchema.parse(await invoke({ operation: "history" })),
+        diff: async (comparison) =>
+          CheckoutDiffGetResponseSchema.shape.payload.shape.files.parse(
+            await invoke({ operation: "diff", comparison }),
+          ),
+        branches: async (options) =>
+          vcsBranchesSchema.parse(await invoke({ operation: "branches", options })),
+      };
+    }
+    return null;
+  }
+
   hasWorktreeManager(options?: {
     operation?: "create" | "remove" | "restore";
     preferredPluginId?: string;
@@ -940,17 +1073,23 @@ export class PluginRuntime {
       return supports(this.plugins.get(options.preferredPluginId)?.worktreeManager ?? null);
     }
     for (const loaded of this.plugins.values()) {
-      if (supports(loaded.worktreeManager)) return true;
+      if (!loaded.hasVcsProvider && supports(loaded.worktreeManager)) return true;
     }
     return false;
   }
 
   async createWorktree(
     request: PluginWorktreeCreateInput,
-    options?: { signal?: AbortSignal },
+    options?: { preferredPluginId?: string; signal?: AbortSignal },
   ): Promise<{ pluginId: string; path: string } | null> {
     const plugins = [...this.plugins.values()]
-      .filter((plugin) => plugin.worktreeManager !== null)
+      .filter(
+        (plugin) =>
+          plugin.worktreeManager !== null &&
+          (options?.preferredPluginId
+            ? plugin.id === options.preferredPluginId
+            : !plugin.hasVcsProvider),
+      )
       .sort((left, right) => left.id.localeCompare(right.id));
     // All create callbacks share one timeout budget.
     const deadline = Date.now() + WORKTREE_MANAGER_TIMEOUT_MS;
@@ -1215,6 +1354,7 @@ export class PluginRuntime {
         subscriptionMethods: new Set(),
         subscriptions: new Map(),
         hooks: [],
+        hasVcsProvider: false,
         worktreeManager: null,
         providers: [],
         usageSources: [],
@@ -1349,6 +1489,7 @@ export class PluginRuntime {
       subscriptionMethods: new Set(ready.subscriptions ?? []),
       subscriptions: new Map(),
       hooks: ready.hooks ?? [],
+      hasVcsProvider: ready.hasVcsProvider ?? false,
       worktreeManager: ready.worktreeManager ?? null,
       providers: ready.providers ?? [],
       usageSources: ready.usageSources ?? [],
@@ -1429,7 +1570,16 @@ export class PluginRuntime {
     );
   }
 
+  private notifyVcsChange(plugin: LoadedPlugin, root: string): void {
+    if (this.plugins.get(plugin.id) !== plugin) return;
+    for (const listener of this.vcsListeners) listener(plugin.id, root);
+  }
+
   private handleChildMessage(loaded: LoadedPlugin, message: PluginProcessMessage): void {
+    if (message.type === "vcs.changed") {
+      this.notifyVcsChange(loaded, message.root);
+      return;
+    }
     if (message.type === "hooks.changed") {
       loaded.hooks = message.hooks;
       return;

@@ -1,9 +1,13 @@
 import type { WorkspaceDescriptor } from "@/stores/session-store";
+import { supportsCheckoutOperation } from "@/git/checkout-capabilities";
 
 export type WorkspaceHeaderCheckoutState =
   | { kind: "pending" }
   | { kind: "error" }
-  | { kind: "ready"; checkout: { isGit: boolean; currentBranch: string | null } };
+  | {
+      kind: "ready";
+      checkout: { isGit: boolean; currentBranch: string | null; vcs?: WorkspaceDescriptor["vcs"] };
+    };
 
 type WorkspaceHeaderRenderState =
   | { kind: "skeleton" }
@@ -18,6 +22,7 @@ type WorkspaceHeaderRenderState =
        */
       isSubtitleDistinct: boolean;
       isGitCheckout: boolean;
+      supportsChanges: boolean;
       currentBranchName: string | null;
     };
 
@@ -64,7 +69,7 @@ export function resolveWorkspaceHeaderRenderState(input: {
   const currentBranchName =
     checkout?.isGit && checkout.currentBranch !== "HEAD"
       ? trimNonEmpty(checkout.currentBranch)
-      : null;
+      : trimNonEmpty(checkout?.vcs?.status?.branch);
 
   return {
     kind: "ready",
@@ -72,6 +77,8 @@ export function resolveWorkspaceHeaderRenderState(input: {
     subtitle: header.subtitle,
     isSubtitleDistinct: !areHeaderLabelsEquivalent(header.title, header.subtitle),
     isGitCheckout: checkout?.isGit ?? false,
+    supportsChanges:
+      supportsCheckoutOperation(checkout, "diff") || supportsCheckoutOperation(checkout, "history"),
     currentBranchName,
   };
 }

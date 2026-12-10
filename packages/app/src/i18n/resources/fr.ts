@@ -577,6 +577,9 @@ export const fr: TranslationResources = {
       collapseFolder: "Replier le dossier",
       rename: "Renommer",
       duplicate: "Dupliquer",
+      stage: "Indexer les modifications",
+      unstage: "Désindexer les modifications",
+      commitStaged: "Valider les modifications indexées",
       revert: "Abandonner les modifications",
       delete: "Supprimer",
       confirmDelete: {
