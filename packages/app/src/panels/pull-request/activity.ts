@@ -4,9 +4,9 @@ export function pullRequestDemand(active: boolean, consumer: "rail" | "content")
 }
 export function shouldDiscoverPullRequest(input: {
   workspaceActive: boolean;
-  isGit: boolean;
+  canReview: boolean;
   splitLayout: boolean;
   explorerActive: boolean;
 }): boolean {
-  return input.workspaceActive && input.isGit && (input.splitLayout || input.explorerActive);
+  return input.workspaceActive && input.canReview && (input.splitLayout || input.explorerActive);
 }

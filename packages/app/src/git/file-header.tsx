@@ -48,6 +48,7 @@ export interface FileHeaderProps {
   onDownload?: (path: string) => void;
   onDuplicate?: (path: string) => void;
   onRevert?: (path: string, oldPath?: string) => void;
+  onSetStaged?: (paths: string[], staged: boolean) => void;
   onHeaderHeightChange?: (path: string, height: number) => void;
   testID?: string;
   canvasRendered?: boolean;
@@ -141,6 +142,7 @@ function FileHeaderMenu({
   onDownload,
   onDuplicate,
   onRevert,
+  onSetStaged,
   testID,
 }: FileHeaderProps) {
   const openFile = useCallback(() => onOpenFile?.(file.path), [file.path, onOpenFile]);
@@ -158,6 +160,12 @@ function FileHeaderMenu({
     () => onRevert?.(file.path, file.oldPath),
     [file.oldPath, file.path, onRevert],
   );
+  const setStaged = useCallback(
+    (staged: boolean) => {
+      onSetStaged?.(file.oldPath ? [file.path, file.oldPath] : [file.path], staged);
+    },
+    [file.path, file.oldPath, onSetStaged],
+  );
   return (
     <FileActionsContextMenuContent
       fileKind="file"
@@ -172,6 +180,7 @@ function FileHeaderMenu({
       onAddToChat={onAddToChat ? addToChat : undefined}
       onDuplicate={!file.isDeleted && onDuplicate ? duplicate : undefined}
       onRevert={onRevert ? revert : undefined}
+      onSetStaged={onSetStaged ? setStaged : undefined}
       testIDPrefix={testID}
     />
   );

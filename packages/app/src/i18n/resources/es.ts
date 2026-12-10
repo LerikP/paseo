@@ -577,6 +577,9 @@ export const es: TranslationResources = {
       collapseFolder: "Contraer carpeta",
       rename: "Renombrar",
       duplicate: "Duplicar",
+      stage: "Preparar cambios",
+      unstage: "Retirar cambios preparados",
+      commitStaged: "Confirmar los cambios preparados",
       revert: "Descartar cambios",
       delete: "Eliminar",
       confirmDelete: {

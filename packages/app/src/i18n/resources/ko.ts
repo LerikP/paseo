@@ -573,6 +573,9 @@ export const ko: TranslationResources = {
       collapseFolder: "폴더 접기",
       rename: "이름 바꾸기",
       duplicate: "복제",
+      stage: "변경 사항 스테이징",
+      unstage: "스테이징 취소",
+      commitStaged: "스테이징된 변경 사항 커밋",
       revert: "변경 사항 버리기",
       delete: "삭제",
       confirmDelete: {

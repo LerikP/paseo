@@ -1,4 +1,6 @@
 import { LRUCache } from "lru-cache";
+import { createGitVcsProvider } from "./checkout/git-provider.js";
+import { bindCheckoutCommands } from "./checkout/commands.js";
 import {
   FrameTransport,
   FrameTransportProtocolError,
@@ -23,6 +25,7 @@ import { loadAgentHistory } from "./agent/agent-loading.js";
 import { createToolHosts } from "./agent/host-operations/index.js";
 import { DaemonLinkEndpoint, VirtualHostSocket } from "./connected-hosts/index.js";
 import { ConnectedHosts } from "./connected-hosts/index.js";
+import type { CheckoutContext } from "../utils/checkout-git.js";
 import {
   buildConnectedClientsSnapshot,
   createConnectedClientsNotifier,
@@ -342,8 +345,12 @@ function createFallbackWorkspaceGitSnapshot(cwd: string): WorkspaceGitRuntimeSna
   };
 }
 
-function createFallbackWorkspaceGitService(): WorkspaceGitService {
+function createFallbackWorkspaceGitService(context: CheckoutContext): WorkspaceGitService {
+  const gitProvider = createGitVcsProvider(context);
   return {
+    resolveVcsProvider: async () => null,
+    resolveCommands: async (cwd) => bindCheckoutCommands(cwd, gitProvider),
+    history: (cwd) => gitProvider.history(cwd),
     registerWorkspace: () => ({
       unsubscribe: () => {},
     }),
@@ -1057,8 +1064,13 @@ export class VoiceAssistantWebSocketServer {
     this.scheduleService = requiredServices.scheduleService;
     this.checkoutDiffManager = requiredServices.checkoutDiffManager;
     this.github = github ?? createGitHubService();
-    this.workspaceGitService = workspaceGitService ?? createFallbackWorkspaceGitService();
     this.worktreesRoot = daemonRuntimeConfig?.worktreesRoot;
+    this.workspaceGitService =
+      workspaceGitService ??
+      createFallbackWorkspaceGitService({
+        paseoHome,
+        worktreesRoot: this.worktreesRoot,
+      });
     this.workspaceBaseBranch = createWorkspaceBaseBranchService({
       paseoHome,
       worktreesRoot: this.worktreesRoot,
@@ -2802,6 +2814,7 @@ export class VoiceAssistantWebSocketServer {
         fsEntryDuplicate: true,
         // COMPAT(checkoutDiscardChanges): added in v0.3.0, remove gate after 2027-02-08.
         checkoutDiscardChanges: true,
+        checkoutStaging: true,
         checkoutDiffAll: true,
         // COMPAT(agentProfiles): added in v0.3.2, remove gate after 2027-02-11.
         agentProfiles: true,

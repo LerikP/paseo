@@ -572,6 +572,9 @@ export const ar: TranslationResources = {
       collapseFolder: "طي المجلد",
       rename: "إعادة تسمية",
       duplicate: "تكرار",
+      stage: "تجهيز التغييرات",
+      unstage: "إلغاء تجهيز التغييرات",
+      commitStaged: "تثبيت التغييرات المجهزة",
       revert: "تجاهل التغييرات",
       delete: "حذف",
       confirmDelete: {

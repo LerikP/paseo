@@ -1,5 +1,7 @@
+import { verifyProviderWorktree, worktreePathExists } from "../../checkout/provider-worktree.js";
 import { randomUUID } from "node:crypto";
-import { basename } from "node:path";
+import { realpath } from "node:fs/promises";
+import { basename, dirname } from "node:path";
 
 import {
   resolveRepositoryDefaultBaseRef,
@@ -7,7 +9,11 @@ import {
   refreshRemoteBaseRef,
 } from "../../../utils/worktree-base-ref.js";
 import { runWithRepositoryRoot } from "../../../utils/git-repository-discovery.js";
-import { createRealpathAwarePathMatcher } from "../../../utils/path.js";
+import {
+  areEquivalentPaths,
+  isPathInsideRoot,
+  createRealpathAwarePathMatcher,
+} from "../../../utils/path.js";
 import { runGitCommand } from "../../../utils/run-git-command.js";
 import { setPaseoWorktreeUntrustedSource } from "../../../utils/worktree-metadata.js";
 import {
@@ -18,6 +24,7 @@ import {
   runPluginWorktreeManagerCheckout,
   type WorktreeSource,
 } from "../../../utils/worktree.js";
+import type { WorkspaceGitService } from "../../workspace-git-service.js";
 import type { PluginWorktreeManagerRuntime } from "../../plugins/runtime.js";
 import type { PluginWorktreeRestoreTarget } from "@getpaseo/plugin/server";
 import { WorktreeRequestError, toWorktreeRequestError } from "../../worktree-errors.js";
@@ -73,6 +80,7 @@ type UnavailableRecoveryState = Extract<WorkspaceRecoveryState, { kind: "unavail
 export function createWorkspaceRecoveryService(deps: {
   paseoHome: string;
   worktreesRoot?: string;
+  resolveProvider?: WorkspaceGitService["resolveVcsProvider"];
   worktreeManagers?: Pick<
     PluginWorktreeManagerRuntime,
     "hasWorktreeManager" | "restoreWorktree" | "removeWorktree"
@@ -121,6 +129,20 @@ export function createWorkspaceRecoveryService(deps: {
     }
 
     if (await deps.isDirectory(workspace.cwd)) {
+      if (workspace.vcs) {
+        const owner = await deps.resolveProvider?.(workspace.cwd);
+        if (
+          !owner ||
+          owner.checkout.providerId !== workspace.vcs.providerId ||
+          !areEquivalentPaths(owner.checkout.root, workspace.vcs.root)
+        )
+          return {
+            kind: "unavailable",
+            workspaceId,
+            reason: "workspace_directory_missing",
+            message: "The workspace is unavailable from its VCS provider.",
+          };
+      }
       return createRecoveryPlan({ action: "unarchive", workspace });
     }
 
@@ -144,6 +166,19 @@ export function createWorkspaceRecoveryService(deps: {
       };
     }
 
+    if (
+      workspace.vcs &&
+      !deps.worktreeManagers?.hasWorktreeManager({
+        operation: "restore",
+        preferredPluginId: workspace.vcs.providerId,
+      })
+    )
+      return {
+        kind: "unavailable",
+        workspaceId,
+        reason: "workspace_directory_missing",
+        message: "The VCS worktree manager cannot restore this workspace.",
+      };
     return createRecoveryPlan({ action: "restore", workspace, sourceRepoRoot });
   }
 
@@ -193,10 +228,47 @@ export function createWorkspaceRecoveryService(deps: {
     return { workspaceId, action: resolved.kind };
   }
 
+  async function restoreProviderWorktree(
+    workspace: PersistedWorkspaceRecord,
+    vcs: NonNullable<PersistedWorkspaceRecord["vcs"]>,
+    sourceRepoRoot: string,
+  ) {
+    const { providerId, root } = vcs;
+    const branch = await recordedProviderBranch(workspace, root, providerId, sourceRepoRoot);
+    const source = await deps.resolveProvider?.(sourceRepoRoot);
+    if (
+      source?.checkout.providerId !== providerId ||
+      !areEquivalentPaths(source.checkout.root, sourceRepoRoot)
+    )
+      throw new Error("The source checkout is unavailable from its VCS provider");
+    if (await worktreePathExists(root))
+      throw new Error(`The recorded worktree path is already occupied: ${root}`);
+    const restored = await deps.worktreeManagers?.restoreWorktree(
+      {
+        path: root,
+        repoRoot: sourceRepoRoot,
+        target: { type: "branch", branch },
+        baseRef: workspace.baseBranch,
+        untrusted:
+          Boolean(workspace.untrustedSource) || Boolean(await deps.isCheckoutUntrusted?.(root)),
+      },
+      { preferredPluginId: providerId },
+    );
+    if (
+      restored?.pluginId !== providerId ||
+      !areEquivalentPaths(restored.path, root) ||
+      !(await deps.isDirectory(workspace.cwd))
+    )
+      throw new Error(`VCS provider ${providerId} did not restore the recorded workspace`);
+    await verifyProviderWorktree(providerId, root, await deps.resolveProvider?.(workspace.cwd));
+    return { worktreePath: root, pluginId: providerId };
+  }
+
   async function recreateArchivedWorktree(
     workspace: PersistedWorkspaceRecord,
     sourceRepoRoot: string,
   ): Promise<{ worktreePath: string; pluginId: string | null }> {
+    if (workspace.vcs) return restoreProviderWorktree(workspace, workspace.vcs, sourceRepoRoot);
     let source: WorktreeSource;
     const checkout = parseWorkspaceHead(workspace);
     if (checkout.kind === "branch") {
@@ -450,4 +522,24 @@ function createRecoveryPlan(
     },
     workspace: input.workspace,
   };
+}
+
+async function recordedProviderBranch(
+  workspace: PersistedWorkspaceRecord,
+  root: string,
+  providerId: string,
+  sourceRepoRoot: string,
+) {
+  if (
+    !workspace.isPaseoOwnedWorktree ||
+    workspace.worktreeManagerPluginId !== providerId ||
+    !workspace.worktreeRoot ||
+    !areEquivalentPaths(root, workspace.worktreeRoot) ||
+    !isPathInsideRoot(root, workspace.cwd) ||
+    isPathInsideRoot(root, sourceRepoRoot) ||
+    !workspace.branch ||
+    !areEquivalentPaths(await realpath(dirname(root)), dirname(root))
+  )
+    throw new Error("Missing isolated workspace placement for restore");
+  return workspace.branch;
 }

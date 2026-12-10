@@ -571,6 +571,9 @@ export const en = {
       collapseFolder: "Collapse folder",
       rename: "Rename",
       duplicate: "Duplicate",
+      stage: "Stage changes",
+      unstage: "Unstage changes",
+      commitStaged: "Commit staged changes",
       revert: "Discard changes",
       delete: "Delete",
       confirmDelete: {

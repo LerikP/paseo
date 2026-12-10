@@ -577,6 +577,9 @@ export const ja: TranslationResources = {
       collapseFolder: "フォルダを折りたたむ",
       rename: "名前を変更",
       duplicate: "複製",
+      stage: "変更をステージする",
+      unstage: "ステージから外す",
+      commitStaged: "ステージした変更をコミット",
       revert: "変更を破棄",
       delete: "削除",
       confirmDelete: {

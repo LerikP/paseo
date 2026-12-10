@@ -1,5 +1,15 @@
 import { execFileSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,6 +20,380 @@ import { readPaseoWorktreeMetadata } from "../../utils/worktree-metadata.js";
 
 const REPO_ROOT = path.resolve(fileURLToPath(new URL("../../../../..", import.meta.url)));
 const WORKTRUNK_EXAMPLE = path.join(REPO_ROOT, "plugin-examples", "worktrunk");
+
+test("opens a non-Git VCS checkout through the workspace API", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "paseo-vcs-plugin-"));
+  const plugin = path.join(root, "plugin");
+  const checkout = path.join(root, "checkout");
+  const plain = path.join(root, "plain");
+  await Promise.all([plugin, checkout, plain].map((dir) => mkdir(dir)));
+  await writeFile(
+    path.join(plugin, "paseo-plugin.json"),
+    JSON.stringify({ id: "sample-vcs", requirements: { paseo: ">=0.20.3" } }),
+  );
+  await writeFile(
+    path.join(plugin, "index.server.ts"),
+    `
+    import path from "node:path";
+    import { existsSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+    import { defineRpc } from "@getpaseo/plugin";
+    import { z } from "zod";
+    export default function contribute(server) {
+      let text = "sample change";
+      let dirty = true;
+      let ahead = 0;
+      let staged = false;
+      let branch = "feature";
+      server.registerWorktreeManager({
+        async create(request) {
+          if (request.kind !== "branch-off" || request.baseRef !== "trunk" || request.branch !== "review") throw new Error("Wrong isolated workspace request");
+          mkdirSync(request.path, { recursive: true });
+          writeFileSync(path.join(request.path, ".sample-workspace"), "");
+          return { type: "created", path: request.path };
+        },
+        async restore(request) {
+          if (request.target.type !== "branch" || request.target.branch !== "review" || request.baseRef !== "trunk") throw new Error("Wrong restore target");
+          mkdirSync(request.path);
+          writeFileSync(path.join(request.path, ".sample-workspace"), "");
+          return { type: "restored", path: request.path };
+        },
+        async remove(request) {
+          if (!existsSync(path.join(request.path, ".sample-workspace"))) throw new Error("Unknown checkout");
+          rmSync(request.path, { recursive: true });
+          return { type: "removed" };
+        },
+      });
+      const registration = server.registerVcsProvider({
+        detect(cwd) {
+          if (existsSync(path.join(cwd, ".sample-workspace"))) return { root: cwd };
+          return path.basename(cwd) === "checkout" ? { root: cwd, forge: "sample-review" } : null;
+        },
+        status(cwd) {
+          if (existsSync(path.join(cwd, ".sample-workspace"))) return { branch: "review", dirty: true, baseRef: "trunk", aheadBehind: { ahead: 0, behind: 0 } };
+          return { branch, dirty, aheadBehind: { ahead, behind: 0 }, diffStat: { additions: 3, deletions: 1 } };
+        },
+        setStaged(root, paths, value) {
+          if (path.basename(root) !== "checkout" || paths.join(",") !== "hello.txt") throw new Error("Wrong staging arguments");
+          staged = value;
+        },
+        commit(root, { message, addAll }) {
+          if (!staged) throw new Error("Nothing staged");
+          if (path.basename(root) !== "checkout" || message !== "Record changes" || addAll) throw new Error("Wrong commit arguments");
+          dirty = false;
+          ahead++;
+        },
+        push() {
+          ahead = 0;
+        },
+        switchBranch(root, name) {
+          if (dirty || name !== "trunk") throw new Error("Cannot switch");
+          branch = name;
+          return { source: "local" };
+        },
+        renameBranch(root, name) {
+          branch = name;
+          return { currentBranch: branch };
+        },
+        commitFile(root, rev, filename) {
+          if (rev !== "rev-42" || filename !== "old.txt") return null;
+          return { path: filename, isNew: false, isDeleted: true, additions: 0, deletions: 1,
+            hunks: [{ oldStart: 1, oldCount: 1, newStart: 0, newCount: 0, lines: [{ type: "remove", content: "previous" }] }] };
+        },
+        history() {
+          return {
+            baseRef: "trunk",
+            commits: [{ sha: "rev-42", shortSha: "42", subject: text,
+              authorName: "Sample", authorDate: "2026-01-08", isOnRemote: false, isOnBase: false, files: [] }],
+          };
+        },
+        branches(root, options) {
+          return ["feature", "trunk"]
+            .filter(name => name.startsWith(options.query ?? ""))
+            .map(name => ({ name, committerDate: 1, hasLocal: true, hasRemote: false }));
+        },
+        diff(root, compare) {
+          if (compare.head.kind !== "worktree") return [];
+          return [{
+            path: "hello.txt", isNew: true, isDeleted: false, additions: 1, deletions: 0,
+            hunks: [{ oldStart: 0, oldCount: 0, newStart: 1, newCount: 1,
+              lines: [{ type: "add", content: text }] }],
+          }];
+        },
+      });
+      server.handle(defineRpc({
+        name: "edit", input: z.object({ root: z.string() }), output: z.boolean(),
+      }), ({ root }) => {
+        text = "updated change";
+        registration?.changed(root);
+        return true;
+      });
+      return () => {};
+    }
+  `,
+  );
+  const daemon = await createTestPaseoDaemon({ pluginsEnabled: true });
+  const client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws` });
+  try {
+    await client.connect();
+    expect((await client.installDirectoryPlugin(plugin)).status).toBe("running");
+    const events = client.observeEvents(["checkout_status_update"]);
+    let statusUpdates = 0;
+    events.subscribe({
+      snapshot() {},
+      update(message) {
+        if (
+          message.type === "checkout_status_update" &&
+          !message.payload.isGit &&
+          message.payload.vcs?.providerId === "sample-vcs"
+        ) {
+          statusUpdates++;
+        }
+      },
+    });
+    await events.ready;
+    const open = (directory: string) =>
+      client.createWorkspace({
+        source: { kind: "directory", path: directory },
+      });
+    expect(await open(plain)).toMatchObject({
+      error: null,
+      workspace: { workspaceKind: "directory" },
+    });
+    expect(await open(checkout)).toMatchObject({
+      error: null,
+      workspace: { workspaceKind: "local_checkout" },
+    });
+    const isolated = await client.createWorkspace({
+      source: { kind: "worktree", cwd: checkout, branchName: "review", baseBranch: "trunk" },
+    });
+    expect(isolated.error).toBeNull();
+    expect(isolated.workspace).toMatchObject({ workspaceKind: "worktree" });
+    const isolatedPath = isolated.workspace!.workspaceDirectory;
+    expect(await client.listCheckoutWorktrees(checkout)).toEqual([
+      expect.objectContaining({ path: isolatedPath, branchName: "review", containsCwd: false }),
+    ]);
+    expect(await client.archiveWorkspace(isolated.workspace!.id)).toMatchObject({
+      removedDirectory: false,
+      directoryLeftBehind: { path: isolatedPath },
+    });
+    expect(
+      await client.archiveWorkspace(isolated.workspace!.id, undefined, { force: true }),
+    ).toMatchObject({
+      removedDirectory: true,
+    });
+    await expect(stat(isolatedPath)).rejects.toMatchObject({ code: "ENOENT" });
+    await client.restoreWorkspace(isolated.workspace!.id);
+    expect((await stat(isolatedPath)).isDirectory()).toBe(true);
+    expect(
+      await client.checkoutSetStaged(checkout, { paths: ["hello.txt"], staged: true }),
+    ).toMatchObject({ success: true });
+    expect(
+      await client.checkoutSetStaged(checkout, { paths: ["hello.txt"], staged: false }),
+    ).toMatchObject({ success: true });
+    expect(
+      await client.checkoutCommit(checkout, { message: "Record changes", addAll: false }),
+    ).toMatchObject({ success: false });
+    expect(
+      await client.checkoutSetStaged(checkout, { paths: ["hello.txt"], staged: true }),
+    ).toMatchObject({ success: true });
+    expect(await client.getCheckoutStatus(checkout)).toMatchObject({
+      error: null,
+      vcs: {
+        providerId: "sample-vcs",
+        forge: "sample-review",
+        capabilities: [
+          "status",
+          "history",
+          "branches",
+          "diff",
+          "commit",
+          "push",
+          "switchBranch",
+          "renameBranch",
+          "commitFile",
+          "setStaged",
+          "worktree",
+        ],
+        status: { branch: "feature", dirty: true, diffStat: { additions: 3, deletions: 1 } },
+      },
+    });
+    expect(await client.listCheckoutCommits(checkout)).toMatchObject({
+      baseRef: "trunk",
+      commits: [{ sha: "rev-42", subject: "sample change", isOnBase: false }],
+    });
+    expect(await client.getBranchSuggestions({ cwd: checkout, query: "tr" })).toMatchObject({
+      error: null,
+      branches: ["trunk"],
+    });
+    expect(await client.getCommitFileDiff(checkout, "rev-42", "old.txt")).toMatchObject({
+      file: { path: "old.txt", deletions: 1 },
+    });
+    expect(await client.getCheckoutDiff(checkout, { mode: "all", baseRef: "trunk" })).toMatchObject(
+      {
+        error: null,
+        files: [{ path: "hello.txt" }],
+      },
+    );
+    const diff = await client.readDiff({
+      cwd: checkout,
+      base: { kind: "rev", rev: "HEAD" },
+      head: { kind: "worktree" },
+    });
+    expect(diff).toMatchObject({
+      phase: "ready",
+      files: [
+        {
+          path: "hello.txt",
+          additions: 1,
+          hunks: [{ lines: [{ type: "add", content: "sample change" }] }],
+        },
+      ],
+    });
+    const stream = client.observeDiff({
+      cwd: checkout,
+      base: { kind: "rev", rev: "HEAD" },
+      head: { kind: "worktree" },
+    });
+    let content: string | undefined;
+    stream.subscribe({
+      snapshot(state) {
+        if (state.phase === "ready") content = state.files[0]?.hunks[0]?.lines[0]?.content;
+      },
+      update() {},
+    });
+    try {
+      await expect.poll(() => content).toBe("sample change");
+      await expect.poll(() => statusUpdates).toBeGreaterThan(0);
+      const beforeEdit = statusUpdates;
+      await client.invokePluginRpc("sample-vcs", "edit", { root: checkout });
+      await expect.poll(() => content).toBe("updated change");
+      await expect.poll(() => statusUpdates).toBeGreaterThan(beforeEdit);
+      expect(await client.listCheckoutCommits(checkout)).toMatchObject({
+        commits: [{ subject: "updated change" }],
+      });
+    } finally {
+      await stream.release();
+      await events.release();
+    }
+    expect(
+      await client.checkoutCommit(checkout, { message: "Record changes", addAll: false }),
+    ).toMatchObject({ success: true });
+    expect(await client.getCheckoutStatus(checkout)).toMatchObject({
+      vcs: { status: { dirty: false, aheadBehind: { ahead: 1 } } },
+    });
+    expect(await client.checkoutPush(checkout)).toMatchObject({ success: true });
+    expect(await client.getCheckoutStatus(checkout)).toMatchObject({
+      vcs: { status: { aheadBehind: { ahead: 0 } } },
+    });
+    expect(await client.checkoutPull(checkout)).toMatchObject({
+      success: false,
+      error: { message: expect.stringContaining("does not support pull") },
+    });
+    expect(await client.checkoutSwitchBranch(checkout, "trunk")).toMatchObject({
+      success: true,
+      source: "local",
+    });
+    expect(await client.renameBranch({ cwd: checkout, branch: "renamed" })).toMatchObject({
+      success: true,
+      currentBranch: "renamed",
+    });
+    expect(await client.getCheckoutStatus(checkout)).toMatchObject({
+      vcs: { status: { branch: "renamed" } },
+    });
+    git(root, ["init", "-q"]);
+    const literalPath = "stage[1].txt";
+    await writeFile(path.join(root, literalPath), "stage me\n");
+    await writeFile(path.join(root, "stage1.txt"), "leave unstaged\n");
+    expect(
+      await client.checkoutSetStaged(root, { paths: [literalPath], staged: true }),
+    ).toMatchObject({ success: true });
+    expect(git(root, ["diff", "--cached", "--name-only"]).trim()).toBe(literalPath);
+    expect(
+      await client.checkoutSetStaged(root, { paths: [literalPath], staged: false }),
+    ).toMatchObject({ success: true });
+    expect(git(root, ["diff", "--cached", "--name-only"]).trim()).toBe("");
+    expect(await readFile(path.join(root, literalPath), "utf8")).toBe("stage me\n");
+    expect(
+      await client.checkoutSetStaged(checkout, { paths: ["../stage1.txt"], staged: true }),
+    ).toMatchObject({
+      success: false,
+      error: { message: expect.stringContaining("checkout-relative") },
+    });
+    const sentinel = path.join(checkout, "tracked.txt");
+    await writeFile(sentinel, "original\n");
+    git(root, ["add", "checkout/tracked.txt"]);
+    git(root, [
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.com",
+      "commit",
+      "-qm",
+      "base",
+    ]);
+    const gitWorkspace = await client.createWorkspace({
+      source: {
+        kind: "worktree",
+        cwd: root,
+        branchName: "native-review",
+        baseBranch: git(root, ["branch", "--show-current"]).trim(),
+      },
+    });
+    expect(gitWorkspace.error).toBeNull();
+    expect(
+      git(gitWorkspace.workspace!.workspaceDirectory, ["branch", "--show-current"]).trim(),
+    ).toBe("native-review");
+    expect(await client.archiveWorkspace(gitWorkspace.workspace!.id)).toMatchObject({
+      removedDirectory: true,
+    });
+    await writeFile(sentinel, "preserve this edit\n");
+    expect(await client.checkoutDiscardChanges(checkout, { paths: ["tracked.txt"] })).toMatchObject(
+      {
+        success: false,
+        error: { message: expect.stringContaining("does not support discard") },
+      },
+    );
+    expect(await readFile(sentinel, "utf8")).toBe("preserve this edit\n");
+    const unsupportedStash = {
+      error: { message: expect.stringContaining("does not support stash") },
+    };
+    expect(await client.stashList(checkout)).toMatchObject(unsupportedStash);
+    expect(await client.stashSave(checkout)).toMatchObject({ success: false, ...unsupportedStash });
+    expect(await client.stashPop(checkout, 0)).toMatchObject({
+      success: false,
+      ...unsupportedStash,
+    });
+    expect(
+      await client.checkoutMergeFromBase(checkout, { baseRef: "HEAD", requireCleanTarget: false }),
+    ).toMatchObject({
+      success: false,
+      error: { message: expect.stringContaining("does not support merge") },
+    });
+    expect(await readFile(sentinel, "utf8")).toBe("preserve this edit\n");
+    await client.disablePlugin("sample-vcs");
+    const alias = path.join(root, "checkout-alias");
+    await symlink(checkout, alias, "junction");
+    expect(await client.checkoutPull(alias)).toMatchObject({
+      success: false,
+      error: { message: expect.stringContaining("sample-vcs") },
+    });
+    expect(
+      await client.checkoutCommit(checkout, { message: "do not commit to parent" }),
+    ).toMatchObject({
+      success: false,
+      error: { message: expect.stringContaining("sample-vcs") },
+    });
+    expect(git(root, ["rev-list", "--count", "HEAD"]).trim()).toBe("1");
+    await client.enablePlugin("sample-vcs");
+    expect(await client.getCheckoutStatus(checkout)).toMatchObject({
+      vcs: { providerId: "sample-vcs" },
+    });
+  } finally {
+    await client.close();
+    await daemon.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 60_000);
 
 function git(cwd: string, args: string[]): string {
   return execFileSync(

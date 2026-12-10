@@ -15,6 +15,7 @@ interface UseBranchSwitcherInput {
   workspaceDirectory: string | null;
   currentBranchName: string | null;
   isGitCheckout: boolean;
+  canSwitchBranch: boolean;
   isConnected: boolean;
   toast: ToastApi;
   queryClient: QueryClient;
@@ -38,6 +39,7 @@ export function useBranchSwitcher({
   workspaceDirectory,
   currentBranchName,
   isGitCheckout,
+  canSwitchBranch,
   isConnected,
   toast,
   queryClient,
@@ -67,7 +69,7 @@ export function useBranchSwitcher({
       }
       return payload.branches ?? [];
     },
-    enabled: isOpen && isGitCheckout && Boolean(operations) && isConnected,
+    enabled: isOpen && canSwitchBranch && Boolean(operations) && isConnected,
     retry: false,
     staleTime: 15_000,
   });
@@ -162,7 +164,7 @@ export function useBranchSwitcher({
           const payload = await operations.switchBranch(branchId);
           if (payload.error) {
             // If the error is about uncommitted changes, offer the stash dialog
-            if (payload.error.message.toLowerCase().includes("uncommitted")) {
+            if (isGitCheckout && payload.error.message.toLowerCase().includes("uncommitted")) {
               await stashAndSwitch(branchId);
               return;
             }
@@ -171,7 +173,7 @@ export function useBranchSwitcher({
           }
           // Success — refresh and check for stashes on the target branch
           await invalidateStashAndCheckout();
-          await maybeRestoreStashForBranch(branchId);
+          if (isGitCheckout) await maybeRestoreStashForBranch(branchId);
         } catch (err) {
           toast.error(err instanceof Error ? err.message : t("branchSwitcher.failedToSwitch"));
         }
@@ -182,6 +184,7 @@ export function useBranchSwitcher({
       currentBranchName,
       invalidateStashAndCheckout,
       maybeRestoreStashForBranch,
+      isGitCheckout,
       stashAndSwitch,
       t,
       toast,

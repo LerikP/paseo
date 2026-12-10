@@ -39,8 +39,13 @@ export function selectWorkspaceMetaFacts(workspace: WorkspaceDescriptor): Worksp
     projectId: workspace.projectId,
     projectName: projectNameForWorkspace(workspace),
     workspaceName: workspace.name,
-    currentBranch: normalizeCurrentBranch(workspace.gitRuntime?.currentBranch),
+    currentBranch: workspaceBranch(workspace),
     prHint: selectPrHintFromStatus(workspace.githubRuntime?.pullRequest, workspace.forge),
     diffStat: diffStat && (diffStat.additions > 0 || diffStat.deletions > 0) ? diffStat : null,
   };
+}
+
+export function workspaceBranch(workspace: WorkspaceDescriptor): string | null {
+  if (workspace.vcs) return workspace.vcs.status?.branch ?? null;
+  return normalizeCurrentBranch(workspace.gitRuntime?.currentBranch);
 }

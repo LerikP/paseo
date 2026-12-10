@@ -562,6 +562,9 @@ fails. The guarantee does not cover:
    unless you mark the wrap plugin as required (`required: true`). Required plugins block startup
    until they load and stop the daemon if they exit unexpectedly.
 
+A server plugin can register a [workspace version control provider](../public-docs/plugins/reference.md#workspace-version-control).
+The daemon remembers which provider claimed a checkout so a temporary outage cannot redirect a command to an enclosing Git repository.
+
 Worktree placement is resolved before Git source planning, so a hook can change the branch and base
 without undoing fetched refs. Restores use the recorded destination and bypass creation hooks.
 Workspace records decide ownership, including explicit non-ownership after recovery. Without a record,

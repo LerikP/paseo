@@ -576,6 +576,9 @@ export const ptBR: TranslationResources = {
       collapseFolder: "Recolher pasta",
       rename: "Renomear",
       duplicate: "Duplicar",
+      stage: "Preparar alterações",
+      unstage: "Remover alterações da área de preparação",
+      commitStaged: "Fazer commit das alterações preparadas",
       revert: "Descartar alterações",
       delete: "Excluir",
       confirmDelete: {

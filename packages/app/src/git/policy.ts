@@ -12,6 +12,7 @@ import type { MergeCapability } from "./merge-capability";
 
 export type GitActionId =
   | "commit"
+  | "commit-staged"
   | "pull"
   | "push"
   | "pull-and-push"
@@ -162,6 +163,8 @@ export function readSyncRemotes(
 }
 
 export interface BuildGitActionsInput extends SyncRemotes {
+  vcsCapabilities?: readonly string[];
+  providerForge?: string;
   isGit: boolean;
   githubFeaturesEnabled: boolean;
   /** Forge brand label (e.g. "GitHub", "GitLab") for forge-neutral unavailable copy. */
@@ -189,7 +192,8 @@ export interface BuildGitActionsInput extends SyncRemotes {
   behindOfOrigin: number | null;
   shouldPromoteArchive: boolean;
   shipDefault: "merge" | "pr";
-  runtime: Record<GitActionId, GitActionRuntimeState>;
+  runtime: Record<Exclude<GitActionId, "commit-staged">, GitActionRuntimeState>;
+  stagedCommitHandler?: () => void;
 }
 
 type PullRequestActionId = Extract<
@@ -300,8 +304,55 @@ export function narrowPullRequestState(state: string | null | undefined): "open"
   return null;
 }
 
+function selectProviderActions(
+  input: BuildGitActionsInput,
+  all: Map<GitActionId, GitAction>,
+): GitActions {
+  const available: GitAction[] = [];
+  for (const id of ["commit", "pull", "push"] as const) {
+    const action = all.get(id);
+    if (!action || !input.vcsCapabilities?.includes(id)) continue;
+    if (id === "commit" && !input.hasUncommittedChanges) continue;
+    available.push({ ...action, unavailableMessage: undefined });
+  }
+  if (input.providerForge && input.githubFeaturesEnabled) {
+    for (const model of PULL_REQUEST_ACTION_MODELS) {
+      if (!shouldShowPullRequestAction(input, model.id)) continue;
+      if (
+        model.id === "pr" &&
+        !input.hasPullRequest &&
+        (input.isOnBaseBranch || !input.baseRefAvailable)
+      )
+        continue;
+      const action = model.build(input);
+      available.push(model.id === "pr" ? { ...action, unavailableMessage: undefined } : action);
+    }
+  }
+  return { primary: available[0] ?? null, secondary: available.slice(1), menu: [] };
+}
+
 export function buildGitActions(input: BuildGitActionsInput): GitActions {
-  if (!input.isGit) {
+  const actions = buildCheckoutActions(input);
+  if (!input.hasUncommittedChanges || !input.stagedCommitHandler) return actions;
+  if (
+    !input.isGit &&
+    !(input.vcsCapabilities?.includes("setStaged") && input.vcsCapabilities.includes("commit"))
+  )
+    return actions;
+  actions.menu.push({
+    ...input.runtime.commit,
+    id: "commit-staged",
+    startsGroup: false,
+    label: i18n.t("workspace.fileActions.commitStaged"),
+    pendingLabel: i18n.t("workspace.git.actions.commit.pending"),
+    successLabel: i18n.t("workspace.git.actions.commit.success"),
+    handler: input.stagedCommitHandler,
+  });
+  return actions;
+}
+
+function buildCheckoutActions(input: BuildGitActionsInput): GitActions {
+  if (!input.isGit && !input.vcsCapabilities?.length) {
     return { primary: null, secondary: [], menu: [] };
   }
 
@@ -344,6 +395,8 @@ export function buildGitActions(input: BuildGitActionsInput): GitActions {
     startsGroup: false,
     handler: input.runtime.push.handler,
   });
+
+  if (!input.isGit) return selectProviderActions(input, allActions);
 
   allActions.set("pull-and-push", {
     id: "pull-and-push",

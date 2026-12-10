@@ -1,3 +1,6 @@
+import { materializeDiffFile } from "@getpaseo/protocol/binary-frames/index";
+import type { CommitFileRead } from "./index.js";
+import { toDiffBody } from "./body.js";
 import { parseGitRevParsePath } from "../../utils/git-rev-parse-path.js";
 import { readGitInputs } from "./inputs.js";
 import { Patches } from "./patches.js";
@@ -15,7 +18,11 @@ import { lstat, readFile, readlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { DiffEndpoint, DiffSubscribeRequest } from "@getpaseo/protocol/messages";
 import type { DiffEntry, DiffBody } from "@getpaseo/protocol/binary-frames/index";
-import { runGitCommand, type GitCommandOptions } from "../../utils/run-git-command.js";
+import {
+  DEFAULT_MAX_OUTPUT_BYTES,
+  runGitCommand,
+  type GitCommandOptions,
+} from "../../utils/run-git-command.js";
 import { parseDiff, highlightDiffWithFileContent } from "../utils/diff-highlighter.js";
 
 export type Compare = Omit<DiffSubscribeRequest, "type" | "requestId"> & {
@@ -52,17 +59,16 @@ interface ResolvedComparison {
   comparisonBaseSha: string;
 }
 export type DiffFileRead = { kind: "ready"; body: DiffBody; bytes: number } | { kind: "too_large" };
-export interface Comparison extends Pick<
-  ResolvedComparison,
-  "baseSha" | "headSha" | "mergeBaseSha"
-> {
-  files: ListedFile[];
+export interface Comparison<
+  File extends Pick<ListedFile, "entry" | "identity"> = ListedFile,
+> extends Pick<ResolvedComparison, "baseSha" | "headSha" | "mergeBaseSha"> {
+  files: File[];
   metrics: { highlightCalls: number };
   close(): Promise<void>;
   selectBodies(paths: ReadonlySet<string>): void;
   hasInterpretationChanged(): Promise<boolean>;
   read(
-    file: ListedFile,
+    file: File,
     budget?: { remainingBytes?: number; maxPatchBytes?: number },
   ): Promise<DiffFileRead>;
 }
@@ -329,23 +335,7 @@ async function readComparisonList(
         const context = await sources.read(file);
         highlighted = await highlightDiffWithFileContent(parsed, cwd, context);
       }
-      const hunks = highlighted.hunks.map((hunk) => ({
-        oldStart: hunk.oldStart,
-        oldCount: hunk.oldCount,
-        newStart: hunk.newStart,
-        newCount: hunk.newCount,
-        lines: hunk.lines.map((line) => {
-          if (!line.tokens) return { type: line.type, content: line.content };
-          return {
-            type: line.type,
-            content: line.content,
-            runs: line.tokens
-              .filter((token) => token.text.length > 0)
-              .map((token) => ({ style: token.style, length: token.text.length })),
-          };
-        }),
-      }));
-      return { kind: "ready", body: { path: file.entry.path, hunks }, bytes };
+      return { kind: "ready", body: toDiffBody(highlighted), bytes };
     },
   };
 }
@@ -545,4 +535,31 @@ async function listUntrackedFiles(
 
 function absentBlob(value: string): string | null {
   return /^0+$/.test(value) ? null : value;
+}
+
+export async function readGitCommitFile(input: CommitFileRead) {
+  const cwd = await worktreeRoot(input.cwd);
+  const result = await runGitCommand(
+    ["rev-list", "--parents", "--max-count=1", "--end-of-options", input.sha],
+    { cwd },
+  );
+  const [head, parent] = result.stdout.trim().split(" ");
+  if (!head) throw new DiffReadError("REF_NOT_FOUND", `Revision not found: ${input.sha}`);
+  const base: DiffEndpoint = parent ? { kind: "rev", rev: parent } : { kind: "empty" };
+  const comparison = await listComparison({ cwd, base, head: { kind: "rev", rev: head } });
+  try {
+    input.signal?.throwIfAborted();
+    const file = comparison.files.find((candidate) => candidate.entry.path === input.path);
+    if (!file || file.entry.content === "binary") return null;
+    comparison.selectBodies(new Set([file.entry.path]));
+    const record = await comparison.read(file, { maxPatchBytes: DEFAULT_MAX_OUTPUT_BYTES });
+    input.signal?.throwIfAborted();
+    return materializeDiffFile(
+      file.entry,
+      record.kind === "ready" ? record.body : null,
+      record.kind === "too_large",
+    );
+  } finally {
+    await comparison.close();
+  }
 }

@@ -1,7 +1,7 @@
+import { switchGitBranch } from "../../checkout/git-provider.js";
 import type pino from "pino";
 import { getErrorMessage } from "@getpaseo/protocol/error-utils";
 import {
-  checkoutResolvedBranch,
   type CheckoutExistingBranchResult,
   type GitMutationRefreshReason,
 } from "../../../utils/checkout-git.js";
@@ -92,13 +92,12 @@ export function createGitMutationService(deps: {
 
   return {
     async checkoutExistingBranch(cwd, branch) {
-      assertSafeGitRef(branch, "branch");
-      const resolution = await workspaceGitService.validateBranchRef(cwd, branch);
-      if (resolution.kind === "not-found") {
-        throw new Error(`Branch not found: ${branch}`);
-      }
-      await ensureCleanWorkingTree(cwd);
-      const result = await checkoutResolvedBranch({ cwd, resolution });
+      const result = await switchGitBranch(
+        cwd,
+        branch,
+        (dir, ref) => workspaceGitService.validateBranchRef(dir, ref),
+        ensureCleanWorkingTree,
+      );
       await notifyGitMutation(cwd, "switch-branch", { invalidateForge: true });
       return result;
     },

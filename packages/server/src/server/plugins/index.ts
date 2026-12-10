@@ -46,6 +46,7 @@ import type { UsageReportEntry } from "@getpaseo/protocol/messages";
 const BUILTIN_PROVIDER_ID_SET: ReadonlySet<string> = new Set(BUILTIN_PROVIDER_IDS);
 
 interface PluginRuntimePort {
+  resolveVcsProvider?: PluginRuntime["resolveVcsProvider"];
   sessionAttachments?: PluginRuntime["sessionAttachments"];
   isToolPluginAvailable?: PluginRuntime["isToolPluginAvailable"];
   callTool?: PluginRuntime["callTool"];
@@ -247,6 +248,11 @@ export class PluginService {
   async drainEvents(): Promise<void> {
     await this.runtime.drainEvents?.();
   }
+
+  readonly resolveVcsProvider: PluginRuntime["resolveVcsProvider"] = async (
+    cwd,
+    preferredPluginId,
+  ) => (await this.runtime.resolveVcsProvider?.(cwd, preferredPluginId)) ?? null;
 
   readonly before: PluginLifecycle["before"] = async (name, request) => {
     await this.waitForRequiredPluginsReady();

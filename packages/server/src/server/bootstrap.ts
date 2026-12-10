@@ -1,4 +1,5 @@
 import { createRealpathAwarePathMatcher } from "../utils/path.js";
+import { createWorkspaceVcsResolver } from "./workspace-vcs-provider.js";
 import { unarchiveWorkspaceAgents } from "./workspace-archive-service.js";
 import { createRestartRecovery } from "./agent/restart-recovery/index.js";
 import { sendPromptToAgent, unarchiveAgentState } from "./agent/agent-prompt.js";
@@ -1026,11 +1027,17 @@ async function assemblePaseoDaemon({
   const forgeResolver = createForgeResolver({
     createService: (forge) => (forge === "github" ? github : createForgeService(forge)),
   });
+  const workspaceVcs = await createWorkspaceVcsResolver(
+    workspaceRegistry,
+    pluginRuntime.resolveVcsProvider,
+  );
   const workspaceGitService = new WorkspaceGitServiceImpl({
     logger,
     paseoHome: config.paseoHome,
     worktreesRoot: config.worktreesRoot,
     deps: {
+      resolveVcsProvider: workspaceVcs.resolve,
+      listProviderWorktrees: workspaceVcs.listWorktrees,
       forgeResolver,
     },
   });
@@ -1201,6 +1208,7 @@ async function assemblePaseoDaemon({
     logger.warn({ err: error }, "Initial workspace reconciliation failed");
   });
   const checkoutDiffManager = new CheckoutDiffManager({
+    resolveVcsProvider: workspaceVcs.resolve,
     logger,
     paseoHome: config.paseoHome,
     workspaceGitService,
@@ -1212,6 +1220,7 @@ async function assemblePaseoDaemon({
     archivedAt?: string,
   ) => {
     const existingWorkspace = await archivePersistedWorkspaceRecord({
+      resolveProvider: (cwd) => workspaceGitService.resolveVcsProvider(cwd),
       workspaceId,
       workspaceRegistry,
       context,
@@ -1258,6 +1267,7 @@ async function assemblePaseoDaemon({
         isPaseoOwnedWorktree: workspace.isPaseoOwnedWorktree,
         mainRepoRoot: workspace.mainRepoRoot,
         worktreeManagerPluginId: workspace.worktreeManagerPluginId,
+        vcs: workspace.vcs,
         untrustedSource: workspace.untrustedSource,
       }));
   };
@@ -2219,6 +2229,7 @@ async function assemblePaseoDaemon({
       localCredential = null;
       await deleteLocalCredential(config.paseoHome);
       unsubscribePluginProviders();
+      workspaceVcs.dispose?.();
       unsubscribeServiceTunnelStatus();
       await tunnelManager.closeAll().catch(() => undefined);
       unsubscribeObservedUsage();
@@ -2250,6 +2261,7 @@ async function assemblePaseoDaemon({
       // they serve has been closed, further down.
       unsubscribePluginProviders();
       unsubscribeObservedUsage();
+      workspaceVcs.dispose?.();
       unsubscribeServiceTunnelStatus();
       await hubRelationships.stop();
       workspaceReconciliation.dispose();

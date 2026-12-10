@@ -1,4 +1,6 @@
+import { createGitVcsProvider } from "../../checkout/git-provider.js";
 import { SessionDelivery } from "../owned-subscriptions/index.js";
+import { bindCheckoutCommands } from "../../checkout/commands.js";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -166,15 +168,20 @@ function makeCheckoutSession(options?: {
     ...options?.gitMetadataGenerator,
   };
   const github: ForgeService = { ...createGitHubService(), ...options?.github };
+  const paseoHome = options?.paseoHome ?? "/tmp/paseo-home";
   const checkout = new CheckoutSession({
     host,
     gitMutation,
-    workspaceGitService: createNoopWorkspaceGitService(options?.git),
+    workspaceGitService: createNoopWorkspaceGitService({
+      resolveCommands: async (cwd) =>
+        bindCheckoutCommands(cwd, createGitVcsProvider({ paseoHome })),
+      ...options?.git,
+    }),
     github,
     checkoutDiffManager:
       options?.diff ?? createFakeDiffSubscriber({ cwd: "", files: [], error: null }).subscriber,
     gitMetadataGenerator,
-    paseoHome: options?.paseoHome ?? "/tmp/paseo-home",
+    paseoHome,
     worktreesRoot: undefined,
     logger: pino({ level: "silent" }),
   });
@@ -1724,6 +1731,43 @@ describe("CheckoutSession", () => {
       ]);
     });
   });
+});
+
+it("creates a review through the selected forge using the provider's branch and base", async () => {
+  const cwd = "/sample/non-git";
+  const requests: Array<Parameters<ForgeService["createPullRequest"]>[0]> = [];
+  const service: ForgeService = {
+    ...createGitHubService(),
+    createPullRequest: async (input) => {
+      requests.push(input);
+      return { url: "https://review.example/1", number: 1 };
+    },
+  };
+  const { checkout, emitted } = makeCheckoutSession({
+    git: {
+      resolveForge: async () => ({ forge: "sample", service }),
+      getSnapshot: async () => ({
+        ...createNoGitWorkspaceRuntimeSnapshot(cwd),
+        vcs: {
+          providerId: "sample",
+          forge: "sample",
+          root: cwd,
+          status: { branch: "topic", dirty: false, baseRef: "trunk" },
+        },
+      }),
+    },
+  });
+  await checkout.handleCheckoutPrCreateRequest({
+    type: "checkout_pr_create_request",
+    cwd,
+    requestId: "review",
+    title: "Changes",
+    body: "Description",
+  });
+  expect(requests).toEqual([
+    { cwd, title: "Changes", body: "Description", head: "topic", base: "trunk" },
+  ]);
+  expect(emitted.at(-1)).toMatchObject({ payload: { number: 1, error: null } });
 });
 
 it("creates a PR from a restored exact base using the host metadata and a forge branch name", async () => {

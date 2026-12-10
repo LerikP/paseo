@@ -11,6 +11,7 @@ import type { ToastApi } from "@/components/toast-host";
 import { ToastApiProvider } from "@/contexts/toast-context";
 import { DiffDocumentWorkspaceCacheProvider } from "@/git/diff-document/workspace-cache";
 import { ChangesSurface } from "@/git/diff-pane";
+import { FileHeader } from "@/git/file-header";
 import {
   checkoutCommitFileDiffQueryKey,
   checkoutCommitsQueryKey,
@@ -108,6 +109,7 @@ const SILENT_TOASTS: ToastApi = {
 
 const ZERO_INSETS = { top: 0, right: 0, bottom: 0, left: 0 };
 const BOTTOM_CLEARANCE_INSETS = { top: 0, right: 0, bottom: 80, left: 0 };
+const EXPANDED_COMMITS_STATE = { ...defaultChangesState, commitsCollapsed: false };
 
 const COMMIT_PANE_CONTEXT: PaneContextValue = {
   serverId: "srv-1",
@@ -294,6 +296,75 @@ function TouchReviewOverlayHarness({
     </TestProviders>
   );
 }
+
+it("renders history from a provider without showing unavailable file patches or diff controls", async () => {
+  useSessionStore.setState((state) => ({
+    sessions: {
+      ...state.sessions,
+      "srv-1": {
+        serverInfo: { features: { commitsList: true, commitBaseClassification: true } },
+        workspaces: new Map(),
+      } as (typeof state.sessions)[string],
+    },
+  }));
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  queryClient.setQueryData(checkoutStatusQueryKey("srv-1", "/repo"), {
+    cwd: "/repo",
+    isGit: false,
+    error: null,
+    vcs: { providerId: "sample", root: "/repo", capabilities: ["history"] },
+  });
+  queryClient.setQueryData(checkoutCommitsQueryKey("srv-1", "/repo"), {
+    baseRef: "trunk",
+    commits: [
+      {
+        sha: "rev",
+        shortSha: "r",
+        subject: "Provider revision",
+        authorName: "Tester",
+        authorDate: "2026-01-08",
+        isOnBase: false,
+        isOnRemote: false,
+        files: [],
+      },
+    ],
+  });
+  act(() =>
+    root?.render(
+      <TestProviders queryClient={queryClient}>
+        <ChangesSurface
+          serverId="srv-1"
+          workspaceId="ws-1"
+          cwd="/repo"
+          state={EXPANDED_COMMITS_STATE}
+          presentation="tree"
+          onStateChange={vi.fn()}
+        />
+      </TestProviders>,
+    ),
+  );
+  const row = () => container?.querySelector('[data-testid="commit-row-r"]');
+  await expect.poll(() => row()?.textContent).toContain("Provider revision");
+  expect(row()?.getAttribute("role")).not.toBe("button");
+  expect(container?.querySelector('[data-testid="changes-not-git"]')).toBeNull();
+  expect(container?.querySelector('[data-testid="changes-repository-header"]')).toBeNull();
+});
+
+it("offers stage and unstage for a changed file with staging support", async () => {
+  const setStaged = vi.fn();
+  act(() =>
+    root?.render(
+      <FileHeader file={SAMPLE_FILE} testID="staging-file" bodyVisible onSetStaged={setStaged} />,
+    ),
+  );
+  const openMenu = () => page.getByTestId("staging-file-toggle").click({ button: "right" });
+  await openMenu();
+  await page.getByTestId("staging-file-stage").click();
+  expect(setStaged).toHaveBeenLastCalledWith(["src/app.ts"], true);
+  await openMenu();
+  await page.getByTestId("staging-file-unstage").click();
+  expect(setStaged).toHaveBeenLastCalledWith(["src/app.ts"], false);
+});
 
 describe("inactive DiffDocument unmounting", () => {
   it("unmounts DiffDocument when its RetainedPanel becomes inactive while preserving collapse and review draft state", async () => {

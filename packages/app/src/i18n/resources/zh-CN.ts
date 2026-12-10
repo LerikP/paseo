@@ -572,6 +572,9 @@ export const zhCN: TranslationResources = {
       collapseFolder: "折叠文件夹",
       rename: "重命名",
       duplicate: "复制",
+      stage: "暂存更改",
+      unstage: "取消暂存",
+      commitStaged: "提交已暂存的更改",
       revert: "放弃更改",
       delete: "删除",
       confirmDelete: {

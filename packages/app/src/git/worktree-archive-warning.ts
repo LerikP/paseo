@@ -51,8 +51,7 @@ export const DEFAULT_WORKTREE_ARCHIVE_WARNING_LABELS: WorktreeArchiveWarningLabe
 };
 
 /**
- * Reads the worktree's uncommitted changes and unpushed commits from its host. A directory the
- * host no longer reads as a git checkout has neither. Rejects when the host can't read it.
+ * Read deletion risk from the same checkout that will receive the archive request.
  */
 export async function readWorktreeArchiveRisk(
   client: CheckoutStatusClient,
@@ -61,6 +60,12 @@ export async function readWorktreeArchiveRisk(
   const status = await client.getCheckoutStatus(workspaceDirectory);
   if (status.error) {
     throw new Error(status.error.message);
+  }
+  if (!status.isGit && status.vcs) {
+    const facts = status.vcs.status;
+    if (!facts?.aheadBehind)
+      throw new Error("Cannot determine unpublished changes in this checkout");
+    return { isDirty: facts.dirty, aheadOfOrigin: facts.aheadBehind.ahead };
   }
   return { isDirty: status.isDirty ?? false, aheadOfOrigin: status.aheadOfOrigin };
 }

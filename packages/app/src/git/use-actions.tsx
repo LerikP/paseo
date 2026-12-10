@@ -1,3 +1,5 @@
+import { canQueryCheckoutForge } from "./checkout-capabilities";
+import { useSupportsCheckoutStaging } from "./use-checkout-staging";
 import { useState, useCallback, useEffect, useMemo, type ReactElement } from "react";
 import Info from "lucide-react-native/icons/info";
 import { withUnistyles } from "react-native-unistyles";
@@ -174,7 +176,10 @@ function deriveGitActionsState(args: DeriveGitActionsStateArgs): DerivedGitActio
     postShipArchiveSuggested,
     isStatusLoading,
   } = args;
-  const actionsDisabled = !isGit || Boolean(status?.error) || isStatusLoading;
+  const actionsDisabled =
+    (!isGit && !(status && !status.isGit && status.vcs)) ||
+    Boolean(status?.error) ||
+    isStatusLoading;
   const isPaseoOwnedWorktree = gitStatus?.isPaseoOwnedWorktree ?? false;
   const isMergedPullRequest = Boolean(prStatus?.isMerged);
   return {
@@ -230,6 +235,8 @@ function resolveWorkspaceArchiveRisk(
   workspace: WorkspaceDescriptor | null,
   gitStatus: CheckoutStatusPayload | null,
 ): { isDirty: boolean | null | undefined; aheadOfOrigin: number | null | undefined } {
+  const vcs = (gitStatus && !gitStatus.isGit ? gitStatus.vcs : undefined) ?? workspace?.vcs;
+  if (vcs) return { isDirty: vcs.status?.dirty, aheadOfOrigin: vcs.status?.aheadBehind?.ahead };
   return {
     isDirty: gitStatus?.isDirty ?? workspace?.gitRuntime?.isDirty,
     aheadOfOrigin: gitStatus?.aheadOfOrigin ?? workspace?.gitRuntime?.aheadOfOrigin,
@@ -295,6 +302,30 @@ function useWorkspaceScreenArchiveController({
   };
 }
 
+function checkoutActionFacts(status: CheckoutStatusPayload | null) {
+  if (status?.isGit) {
+    return {
+      gitStatus: status,
+      isGit: true,
+      notGit: false,
+      baseRef: status.baseRef ?? undefined,
+      currentBranch: status.currentBranch,
+      hasUncommittedChanges: status.isDirty,
+      capabilities: undefined,
+    };
+  }
+  const vcs = status?.vcs;
+  return {
+    gitStatus: null,
+    isGit: false,
+    notGit: Boolean(status && !vcs && !status.error),
+    baseRef: vcs?.status?.baseRef,
+    currentBranch: vcs?.status?.branch,
+    hasUncommittedChanges: vcs?.status?.dirty ?? false,
+    capabilities: vcs?.capabilities,
+  };
+}
+
 export function useGitActions({
   serverId,
   workspaceId,
@@ -307,12 +338,10 @@ export function useGitActions({
   const [shipDefault, setShipDefault] = useState<"merge" | "pr">("pr");
 
   const { status, isLoading: isStatusLoading } = useCheckoutStatusQuery({ serverId, cwd });
-  const gitStatus = status && status.isGit ? status : null;
-  const isGit = Boolean(gitStatus);
-  const notGit = status !== null && !status.isGit && !status.error;
-  const baseRef = gitStatus?.baseRef ?? undefined;
-
-  const hasUncommittedChanges = Boolean(gitStatus?.isDirty);
+  const supportsStaging = useSupportsCheckoutStaging(serverId, status);
+  const providerForge = status && !status.isGit ? status.vcs?.forge : undefined;
+  const { gitStatus, isGit, notGit, baseRef, currentBranch, hasUncommittedChanges, capabilities } =
+    checkoutActionFacts(status);
 
   const {
     status: prStatus,
@@ -321,7 +350,7 @@ export function useGitActions({
   } = useCheckoutPrStatusQuery({
     serverId,
     cwd,
-    enabled: isGit,
+    enabled: canQueryCheckoutForge(status),
   });
   const prIcon = useMemo(() => renderForgePrIcon(forge), [forge]);
   const baseRefLabel = useMemo(
@@ -329,7 +358,7 @@ export function useGitActions({
     [baseRef, t],
   );
   const branchLabel = resolveBranchLabel({
-    currentBranch: gitStatus?.currentBranch,
+    currentBranch,
     notGit,
     notRepositoryLabel: t("workspace.git.diff.notRepository"),
     unknownLabel: t("workspace.git.diff.branchUnknown"),
@@ -462,16 +491,20 @@ export function useGitActions({
   );
 
   // Handlers
-  const handleCommit = useCallback(() => {
-    void runCommit({ serverId, cwd })
-      .then(() => {
-        toastActionSuccess(t("workspace.git.actions.commit.success"));
-        return;
-      })
-      .catch((err) => {
-        toastActionError(err, t("workspace.git.actions.toasts.failedCommit"));
-      });
-  }, [cwd, runCommit, serverId, t, toastActionError, toastActionSuccess]);
+  const handleCommit = useCallback(
+    (addAll = true) => {
+      void runCommit({ serverId, cwd, addAll })
+        .then(() => {
+          toastActionSuccess(t("workspace.git.actions.commit.success"));
+          return;
+        })
+        .catch((err) => {
+          toastActionError(err, t("workspace.git.actions.toasts.failedCommit"));
+        });
+    },
+    [cwd, runCommit, serverId, t, toastActionError, toastActionSuccess],
+  );
+  const handleStagedCommit = useCallback(() => handleCommit(false), [handleCommit]);
 
   const handlePull = useCallback(() => {
     void runPull({ serverId, cwd })
@@ -624,7 +657,7 @@ export function useGitActions({
     workspaceId,
     workspaceDirectory: status?.cwd,
     branchLabel,
-    gitStatus,
+    gitStatus: status,
     t,
   });
 
@@ -670,6 +703,8 @@ export function useGitActions({
     const presentation = getForgePresentation(forge);
     return {
       isGit,
+      vcsCapabilities: capabilities,
+      providerForge,
       githubFeaturesEnabled,
       forgeBrandLabel: presentation.brandLabel,
       forgeChangeRequestNoun: presentation.changeRequestAbbrev,
@@ -685,7 +720,7 @@ export function useGitActions({
       hasPushRemote,
       upstream,
       isPaseoOwnedWorktree,
-      isOnBaseBranch,
+      isOnBaseBranch: isGit ? isOnBaseBranch : Boolean(currentBranch && currentBranch === baseRef),
       canMergeLocally,
       hasUncommittedChanges,
       baseRefAvailable: Boolean(baseRef),
@@ -696,6 +731,7 @@ export function useGitActions({
       behindOfOrigin,
       shouldPromoteArchive,
       shipDefault,
+      stagedCommitHandler: supportsStaging ? handleStagedCommit : undefined,
       runtime: {
         commit: {
           disabled: isActionDisabled(actionsDisabled, commitStatus),
@@ -791,6 +827,11 @@ export function useGitActions({
     };
   }, [
     isGit,
+    capabilities,
+    providerForge,
+    currentBranch,
+    supportsStaging,
+    handleStagedCommit,
     hasPullRemote,
     hasPushRemote,
     upstream,
@@ -926,8 +967,13 @@ function getTranslatedGitActionLabels(
 ): Pick<GitAction, "label" | "pendingLabel" | "successLabel"> {
   switch (action.id) {
     case "commit":
+    case "commit-staged":
       return {
-        label: t("workspace.git.actions.commit.label"),
+        label: t(
+          action.id === "commit-staged"
+            ? "workspace.fileActions.commitStaged"
+            : "workspace.git.actions.commit.label",
+        ),
         pendingLabel: t("workspace.git.actions.commit.pending"),
         successLabel: t("workspace.git.actions.commit.success"),
       };

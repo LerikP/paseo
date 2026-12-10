@@ -146,6 +146,7 @@ import {
   clearWorkspaceAutomationBlock,
   formatWorkspaceAutomationBlockedMessage,
   isCheckoutUntrusted,
+  getCheckoutUntrustedSource,
 } from "./workspace-automation-gate.js";
 import {
   WorkspaceLabelError,
@@ -267,6 +268,7 @@ import {
 } from "./workspace-archive-service.js";
 import { listArchivedWorkspaces } from "./workspace-archive-list.js";
 import { renameCurrentBranch as renameCurrentBranchDefault } from "../utils/checkout-git.js";
+import { renameGitBranch } from "./checkout/git-provider.js";
 import {
   createGitMutationService,
   type GitMutationService,
@@ -1147,7 +1149,7 @@ export class Session {
     this.workspaceLabelService = resolveWorkspaceLabelService(workspaceLabelService);
     this.filesystem = filesystem ?? nodeSessionFileSystem;
     this.github = github ?? createGitHubService();
-    this.renameCurrentBranch = renameCurrentBranch ?? renameCurrentBranchDefault;
+    this.renameCurrentBranch = renameCurrentBranch ?? renameGitBranch;
     this.workspaceGitService = workspaceGitService;
     this.workspaceRuntimeStore = workspaceRuntimeStore;
     this.workspaceBaseBranch =
@@ -1182,6 +1184,7 @@ export class Session {
       logger: this.sessionLogger,
     });
     this.workspaceRecovery = createWorkspaceRecoveryService({
+      resolveProvider: (cwd) => this.workspaceGitService.resolveVcsProvider(cwd),
       paseoHome: this.paseoHome,
       worktreesRoot: this.worktreesRoot,
       worktreeManagers: this.pluginRuntime,
@@ -3769,6 +3772,8 @@ export class Session {
         return this.checkoutSession.handleRefreshRequest(msg);
       case "checkout.discard_changes.request":
         return this.checkoutSession.handleCheckoutDiscardChangesRequest(msg);
+      case "checkout.staging.update.request":
+        return this.checkoutSession.handleSetStagedRequest(msg);
       case "checkout_pr_create_request":
         return this.checkoutSession.handleCheckoutPrCreateRequest(msg);
       case "checkout_pr_merge_request":
@@ -6914,6 +6919,7 @@ export class Session {
   ): Promise<WorkspaceDescriptorPayload> {
     const projectRecord = await this.projectRegistry.get(result.workspace.projectId);
     return {
+      ...(result.workspace.vcs && { vcs: result.workspace.vcs }),
       id: result.workspace.workspaceId,
       projectId: result.workspace.projectId,
       projectDisplayName: projectRecord
@@ -7303,6 +7309,7 @@ export class Session {
     input: CreatePaseoWorktreeInput,
   ): Promise<CreatePaseoWorktreeResult> {
     const result = await createPaseoWorktree(input, {
+      sourceTrust: (root) => getCheckoutUntrustedSource(this.workspaceRegistry, root),
       lifecycle: this.pluginRuntime,
       worktreeManagers: this.pluginRuntime,
       github: this.github,
@@ -7329,6 +7336,7 @@ export class Session {
         workspaceId: workspace.workspaceId,
         cwd: workspace.cwd,
         kind: workspace.kind,
+        vcs: workspace.vcs,
         worktreeRoot: workspace.worktreeRoot,
         isPaseoOwnedWorktree: workspace.isPaseoOwnedWorktree,
         mainRepoRoot: workspace.mainRepoRoot,
@@ -7340,6 +7348,7 @@ export class Session {
   private async archiveWorkspaceRecord(workspaceId: string, archivedAt?: string): Promise<void> {
     const archiveTimestamp = archivedAt ?? new Date().toISOString();
     const existingWorkspace = await archivePersistedWorkspaceRecord({
+      resolveProvider: (cwd) => this.workspaceGitService.resolveVcsProvider(cwd),
       workspaceId,
       archivedAt: archiveTimestamp,
       workspaceRegistry: this.workspaceRegistry,

@@ -1,4 +1,12 @@
 export type {
+  VcsBranch,
+  VcsBranchQuery,
+  VcsCheckout,
+  VcsComparison,
+  VcsHistory,
+  VcsProviderRegistration,
+} from "./vcs.js";
+export type {
   UsageSourceRegistration,
   UsageReport,
   UsageWindow,

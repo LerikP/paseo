@@ -40,13 +40,18 @@ export async function isCheckoutUntrusted(
   registry: Pick<WorkspaceRegistry, "listAll">,
   checkoutPath: string,
 ): Promise<boolean> {
+  return Boolean(await getCheckoutUntrustedSource(registry, checkoutPath));
+}
+
+export async function getCheckoutUntrustedSource(
+  registry: Pick<WorkspaceRegistry, "listAll">,
+  checkoutPath: string,
+) {
   const matchesCheckout = createRealpathAwarePathMatcher(checkoutPath);
-  const workspaces = await registry.listAll();
-  return workspaces.some(
+  return (await registry.listAll()).find(
     (workspace) =>
-      Boolean(workspace.untrustedSource) &&
-      matchesCheckout(workspace.worktreeRoot ?? workspace.cwd),
-  );
+      workspace.untrustedSource && matchesCheckout(workspace.worktreeRoot ?? workspace.cwd),
+  )?.untrustedSource;
 }
 
 export async function clearWorkspaceAutomationBlock(

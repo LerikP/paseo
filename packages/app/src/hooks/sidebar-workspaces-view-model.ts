@@ -10,7 +10,7 @@ import type {
   WorkspaceStructureProject,
 } from "@/projects/workspace-structure";
 import {
-  normalizeCurrentBranch,
+  workspaceBranch,
   projectNameForWorkspace,
 } from "@/components/sidebar/workspace-meta-row/workspace-meta-facts";
 import { aggregateSidebarStateBuckets } from "@/utils/sidebar-agent-state";
@@ -161,7 +161,7 @@ export function createSidebarWorkspaceEntry(input: {
     title: input.workspace.title ?? null,
     pinnedAt: input.workspace.pinnedAt,
     labels: input.workspace.labels ?? EMPTY_WORKSPACE_LABELS,
-    currentBranch: normalizeCurrentBranch(input.workspace.gitRuntime?.currentBranch),
+    currentBranch: workspaceBranch(input.workspace),
     statusBucket: effectiveStatus.status,
     statusEnteredAt: effectiveStatus.enteredAt,
     waitingOn: input.workspace.waitingOn ?? 0,
@@ -174,7 +174,8 @@ export function createSidebarWorkspaceEntry(input: {
       input.workspace.githubRuntime?.pullRequest,
       input.workspace.forge,
     ),
-    archiveHasUncommittedChanges: input.workspace.gitRuntime?.isDirty ?? null,
+    archiveHasUncommittedChanges:
+      input.workspace.vcs?.status?.dirty ?? input.workspace.gitRuntime?.isDirty ?? null,
     archiveUnpushedCommitCount: input.workspace.gitRuntime?.aheadOfOrigin ?? null,
     scripts: input.workspace.scripts,
     hasRunningScripts: input.workspace.scripts.some((script) => script.lifecycle === "running"),

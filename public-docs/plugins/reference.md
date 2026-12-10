@@ -841,6 +841,34 @@ for 0.10 clients and renders problems into its `error` string.
 
 The source icon is a file path with the same rules as a provider icon.
 
+## Workspace version control {#workspace-version-control}
+
+Register one VCS provider from `index.server.ts` with `server.registerVcsProvider(provider)`.
+Paseo uses the plugin ID as the provider ID. In `detect(cwd)`, return the absolute root of the
+working copy as `{ root }`. Return `null` for directories that your provider does not manage.
+Include a registered forge ID in `{ root, forge }` when the working copy has a review service.
+
+Implement the methods you support on `VcsProviderRegistration` from `@getpaseo/plugin/server`.
+Each method receives the absolute checkout root as its first argument.
+
+| Method                                     | Result or effect                                                                                                                       |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `status`                                   | Report the current branch and whether the working copy has local changes. Include `baseRef` when you can identify the comparison base. |
+| `diff`                                     | Return structured file diffs for the requested base and head. A revision named `HEAD` refers to the current revision.                  |
+| `history`, `commitFile`                    | List commits with `isOnBase` indicating membership in the base branch. Implement `commitFile` to open a file's patch at a revision.    |
+| `branches`, `switchBranch`, `renameBranch` | List matching branches, switch to an existing branch, or rename the current branch.                                                    |
+| `setStaged`                                | Stage the listed checkout-relative paths when `staged` is true. Unstage them when false and preserve the working files.                |
+| `commit`, `pull`, `push`, `discard`        | Apply the requested change. For a commit, honor the supplied message and `addAll` choice.                                              |
+
+Keep the registration returned by `registerVcsProvider`. When the working copy changes outside Paseo,
+call `registration.changed(root)` to refresh status, history, and open diffs.
+
+To offer isolated workspaces, register a worktree manager in the same plugin with `create` and
+`remove`, and implement VCS `status`. Create the checkout at `request.path` using the requested
+branch and base. Your VCS provider must recognize that checkout and its subdirectories. Return
+`dirty` and the number of unpublished commits in `aheadBehind.ahead` so Paseo can check for data
+loss before removal. Implement `restore` to recreate an archived checkout at its recorded path.
+
 ## Worktree managers {#worktree-managers}
 
 **Requires Paseo 0.17.** Register a worktree manager from `index.server.ts` with

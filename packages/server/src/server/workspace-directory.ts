@@ -1512,6 +1512,13 @@ function resolveDescriptorProjectFields(
   };
 }
 
+function workspaceBranch(
+  snapshot: WorkspaceGitRuntimeSnapshot | null | undefined,
+  saved: string | null,
+) {
+  return snapshot?.vcs?.status?.branch ?? snapshot?.git.currentBranch ?? saved;
+}
+
 export function projectWorkspaceDescriptorRecord(input: {
   workspace: PersistedWorkspaceRecord;
   resolvedProjectRecord: PersistedProjectRecord | null;
@@ -1531,15 +1538,14 @@ export function projectWorkspaceDescriptorRecord(input: {
     project,
   } = input;
   const liveSnapshot = includeGitData && workspace.kind !== "directory" ? snapshot : undefined;
-  const branch = liveSnapshot
-    ? (liveSnapshot.git.currentBranch ?? workspace.branch)
-    : workspace.branch;
+  const branch = workspaceBranch(liveSnapshot, workspace.branch);
   const worktreeSlug =
     workspace.isPaseoOwnedWorktree && workspace.worktreeRoot
       ? basename(workspace.worktreeRoot)
       : undefined;
 
   const descriptor: WorkspaceDescriptorPayload = {
+    vcs: liveSnapshot?.vcs ?? workspace.vcs,
     id: workspace.workspaceId,
     ...resolveDescriptorProjectFields(workspace, resolvedProjectRecord),
     workspaceDirectory: workspace.cwd,
@@ -1561,7 +1567,7 @@ export function projectWorkspaceDescriptorRecord(input: {
     statusEnteredAt: null,
     activityAt: null,
     createdAt: workspace.createdAt,
-    diffStat: snapshot?.git.diffStat ?? null,
+    diffStat: snapshot?.vcs?.status?.diffStat ?? snapshot?.git.diffStat ?? null,
     scripts,
     ...resolveOptionalWorkspaceDescriptorFields({ workspace, project, branch }),
   };
