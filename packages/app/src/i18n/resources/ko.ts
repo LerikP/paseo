@@ -519,6 +519,12 @@ export const ko: TranslationResources = {
     },
   },
   workspace: {
+    workingCopy: {
+      delete: "작업 복사본 삭제",
+      reconnect: "작업 복사본 다시 연결",
+      confirmDelete: "{{path}}의 작업 복사본을 삭제하고 이 작업 공간을 보관할까요?",
+      connected: "작업 복사본이 연결되었습니다",
+    },
     route: {
       loading: "워크스페이스 불러오는 중",
       connecting: "연결 중",

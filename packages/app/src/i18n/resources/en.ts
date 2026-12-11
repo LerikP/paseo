@@ -517,6 +517,12 @@ export const en = {
     },
   },
   workspace: {
+    workingCopy: {
+      delete: "Delete working copy",
+      reconnect: "Reconnect working copy",
+      confirmDelete: "Delete the working copy at {{path}} and archive this workspace?",
+      connected: "Working copy connected",
+    },
     route: {
       loading: "Loading workspace",
       connecting: "Connecting",

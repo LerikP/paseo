@@ -9142,12 +9142,13 @@ export class Session {
             {
               scope: { kind: "workspace", workspaceId: existing.workspaceId },
               force: request.force,
+              deleteWorkingCopy: request.deleteWorkingCopy,
               requestId: request.requestId,
               signal,
             },
           );
         },
-        request.force,
+        request.deleteWorkingCopy ? "deleteWorkingCopy" : request.force,
       );
 
       if (outcome.kind === "canceled") {

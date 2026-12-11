@@ -3307,6 +3307,7 @@ export const ProjectGithubCloneRequestSchema = z.object({
 
 export const ArchiveWorkspaceRequestSchema = z.object({
   type: z.literal("archive_workspace_request"),
+  deleteWorkingCopy: z.boolean().optional(),
   workspaceId: z.string(),
   force: z.boolean().optional(),
   requestId: z.string(),
@@ -4535,6 +4536,7 @@ export const ServerInfoStatusPayloadSchema = z
         worktreeRestore: z.boolean().optional(),
         // COMPAT(workspaceRecovery): added in v0.1.105, remove after 2027-01-11 once daemon floor >= v0.1.105.
         workspaceRecovery: z.boolean().optional(),
+        vcsWorkingCopies: z.boolean().optional(),
         // COMPAT(workspaceArchiveUndo): added in v0.15.3, remove gate after 2027-05-06.
         workspaceArchiveUndo: z.boolean().optional(),
         // COMPAT(workspaceArchiveList): added in v0.21.0, remove gate after 2027-06-07.

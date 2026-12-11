@@ -30,7 +30,24 @@ export interface VcsCheckout {
   forge?: string;
 }
 
+export type VcsWorkingCopyState = "connected" | "disconnected" | "missing";
+
+export interface VcsWorkingCopyCreateOptions {
+  path: string;
+  branch: string;
+  /** Omitted when checking out an existing branch. */
+  baseRef?: string;
+  untrusted: boolean;
+}
+
 export interface VcsProviderRegistration {
+  /** Inspect provider-owned state, including copies whose directory is unmounted. */
+  workingCopyState?(root: string, path: string): VcsWorkingCopyState | Promise<VcsWorkingCopyState>;
+  createWorkingCopy?(root: string, options: VcsWorkingCopyCreateOptions): void | Promise<void>;
+  /** Refuse protected copies and any deletion that would lose local work. */
+  deleteWorkingCopy?(root: string, path: string): void | Promise<void>;
+  /** Reattach the existing copy in place, preserving its branch and files. */
+  reconnectWorkingCopy?(root: string, path: string): void | Promise<void>;
   /** Return null for directories outside this provider's working copies. */
   detect(cwd: string): VcsCheckout | null | Promise<VcsCheckout | null>;
   status?(root: string): WorkspaceVcsStatus | Promise<WorkspaceVcsStatus>;

@@ -50,6 +50,7 @@ import {
 } from "@/workspace-labels";
 import { getLabelCommandCenterIcon } from "@/workspace-labels/command-center-icon";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
+import { useWorkingCopyActions } from "./working-copy-actions";
 import { getCommandCenterIcon } from "./icon";
 import type { CommandCenterIcon } from "./contributions";
 import { useCommandCenterActionRunner, useCommandCenterActions } from "./provider";
@@ -206,6 +207,7 @@ export function useWorkspaceCommandCenterActions(): void {
   const selection = useActiveWorkspaceSelection();
   const serverId = selection?.serverId ?? null;
   const workspaceId = selection?.workspaceId ?? null;
+  useWorkingCopyActions(serverId, workspaceId);
   const workspaceKey =
     serverId && workspaceId ? buildWorkspaceTabPersistenceKey({ serverId, workspaceId }) : null;
   const layout = useWorkspaceLayoutStore((state) =>

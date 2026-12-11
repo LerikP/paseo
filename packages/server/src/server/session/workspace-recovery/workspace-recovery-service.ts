@@ -1,4 +1,9 @@
-import { verifyProviderWorktree, worktreePathExists } from "../../checkout/provider-worktree.js";
+import {
+  resolveWorkingCopySource,
+  verifyProviderWorktree,
+  verifyWorkingCopyMutation,
+  worktreePathExists,
+} from "../../checkout/provider-worktree.js";
 import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { basename, dirname } from "node:path";
@@ -67,6 +72,7 @@ type RecoveryPlan =
       kind: "unarchive";
       state: Extract<WorkspaceRecoveryState, { kind: "recoverable" }>;
       workspace: PersistedWorkspaceRecord;
+      openWorkingCopy?: () => Promise<void>;
     }
   | {
       kind: "restore";
@@ -97,6 +103,51 @@ export function createWorkspaceRecoveryService(deps: {
     excludeWorkspaceId: string;
   }) => Promise<void>;
 }): WorkspaceRecoveryService {
+  async function planProviderRecovery(
+    workspace: PersistedWorkspaceRecord,
+    vcs: NonNullable<PersistedWorkspaceRecord["vcs"]>,
+  ): Promise<UnavailableRecoveryState | RecoveryPlan> {
+    const { workspaceId, cwd, mainRepoRoot } = workspace;
+    const resolveProvider = deps.resolveProvider;
+    if (!mainRepoRoot || !resolveProvider) throw new Error("Missing working copy source");
+    await verifyRecordedProviderPlacement(workspace, vcs.root, vcs.providerId, mainRepoRoot);
+    const provider = await resolveWorkingCopySource(vcs, vcs.root, mainRepoRoot, resolveProvider);
+    const { workingCopyState, reconnectWorkingCopy } = provider;
+    if (!workingCopyState) throw new Error("The provider cannot inspect this working copy");
+    const state = await workingCopyState(vcs.root);
+    if (state === "missing" || (state === "disconnected" && !reconnectWorkingCopy))
+      return {
+        kind: "unavailable",
+        workspaceId,
+        reason: "workspace_directory_missing",
+        message:
+          state === "missing"
+            ? "The working copy was deleted."
+            : "The provider cannot reconnect this working copy.",
+      };
+    return {
+      kind: "unarchive",
+      workspace,
+      state: {
+        kind: "recoverable",
+        action: "unarchive",
+        workspaceId,
+        workspaceName: resolveWorkspaceDisplayName(workspace),
+        branch: workspace.branch,
+      },
+      openWorkingCopy: async () => {
+        if (state === "disconnected" && reconnectWorkingCopy) {
+          await verifyWorkingCopyMutation(workingCopyState, vcs.root, "connected", () =>
+            reconnectWorkingCopy(vcs.root),
+          );
+        }
+        await verifyProviderWorktree(vcs.providerId, vcs.root, await resolveProvider(cwd));
+        if (!(await deps.isDirectory(cwd)) || !isPathInsideRoot(vcs.root, await realpath(cwd)))
+          throw new Error(`The project directory is unavailable in the working copy: ${cwd}`);
+      },
+    };
+  }
+
   async function resolveRecovery(
     workspaceId: string,
   ): Promise<UnavailableRecoveryState | RecoveryPlan> {
@@ -108,6 +159,12 @@ export function createWorkspaceRecoveryService(deps: {
         reason: "workspace_not_found",
         message: "This workspace is no longer known to the host.",
       };
+    }
+    if (
+      workspace.kind === "worktree" &&
+      workspace.vcs?.capabilities?.includes("workingCopyState")
+    ) {
+      return planProviderRecovery(workspace, workspace.vcs);
     }
     if (!workspace.archivedAt) {
       return {
@@ -205,6 +262,10 @@ export function createWorkspaceRecoveryService(deps: {
 
     let workspaceToUnarchive = resolved.workspace;
     let recreated: { worktreePath: string; pluginId: string | null } | null = null;
+    if (resolved.kind === "unarchive" && resolved.openWorkingCopy) {
+      await resolved.openWorkingCopy();
+      if (!resolved.workspace.archivedAt) return { workspaceId, action: "unarchive" };
+    }
     if (resolved.kind === "restore") {
       const { workspace, sourceRepoRoot } = resolved;
       recreated = await runWithRepositoryRoot(sourceRepoRoot, () =>
@@ -234,7 +295,9 @@ export function createWorkspaceRecoveryService(deps: {
     sourceRepoRoot: string,
   ) {
     const { providerId, root } = vcs;
-    const branch = await recordedProviderBranch(workspace, root, providerId, sourceRepoRoot);
+    await verifyRecordedProviderPlacement(workspace, root, providerId, sourceRepoRoot);
+    const branch = workspace.branch;
+    if (!branch) throw new Error("Missing isolated workspace branch for restore");
     const source = await deps.resolveProvider?.(sourceRepoRoot);
     if (
       source?.checkout.providerId !== providerId ||
@@ -524,7 +587,7 @@ function createRecoveryPlan(
   };
 }
 
-async function recordedProviderBranch(
+async function verifyRecordedProviderPlacement(
   workspace: PersistedWorkspaceRecord,
   root: string,
   providerId: string,
@@ -537,9 +600,7 @@ async function recordedProviderBranch(
     !areEquivalentPaths(root, workspace.worktreeRoot) ||
     !isPathInsideRoot(root, workspace.cwd) ||
     isPathInsideRoot(root, sourceRepoRoot) ||
-    !workspace.branch ||
     !areEquivalentPaths(await realpath(dirname(root)), dirname(root))
   )
     throw new Error("Missing isolated workspace placement for restore");
-  return workspace.branch;
 }

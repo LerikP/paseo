@@ -6,6 +6,8 @@ export type {
   VcsComparison,
   VcsHistory,
   VcsProviderRegistration,
+  VcsWorkingCopyCreateOptions,
+  VcsWorkingCopyState,
 } from "./vcs.js";
 export type {
   UsageSourceRegistration,

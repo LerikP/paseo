@@ -9,6 +9,7 @@ import {
   type WorktreeArchiveWarningLabels,
 } from "@/git/worktree-archive-warning";
 import type { WorkspaceDescriptor } from "@/stores/session-store";
+import { useWorkspaceFields } from "@/stores/session-store-hooks";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 import { archiveWorkspaceWithUndo, supportsWorkspaceArchiveUndo } from "@/workspace/archive-undo";
@@ -63,6 +64,11 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
     onArchiveStarted,
     onSetHiding,
   } = input;
+  const retainsWorkingCopy = useWorkspaceFields(
+    serverId,
+    workspaceId,
+    (workspace) => workspace.vcs?.capabilities?.includes("workingCopyState") === true,
+  );
   const { t } = useTranslation();
   const toast = useToast();
   // The archive starts after the host answers and you confirm. By then you may have opened another
@@ -156,10 +162,18 @@ export function useWorkspaceArchive(input: ArchiveWorkspaceInput): WorkspaceArch
   const archive = useCallback(() => {
     void runWorkspaceArchiveAttempt({
       workspace: { serverId, workspaceId },
-      confirm: workspaceKind === "worktree" ? confirmWorktreeArchive : undefined,
+      confirm:
+        workspaceKind === "worktree" && !retainsWorkingCopy ? confirmWorktreeArchive : undefined,
       archive: archiveWorkspaceRecord,
     });
-  }, [archiveWorkspaceRecord, confirmWorktreeArchive, serverId, workspaceId, workspaceKind]);
+  }, [
+    archiveWorkspaceRecord,
+    confirmWorktreeArchive,
+    retainsWorkingCopy,
+    serverId,
+    workspaceId,
+    workspaceKind,
+  ]);
 
   return {
     archive,

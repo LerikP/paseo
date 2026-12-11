@@ -1,3 +1,4 @@
+import { createWorkingCopyTestPlugin } from "../test-utils/working-copy-plugin.js";
 import { execFileSync } from "node:child_process";
 import {
   chmod,
@@ -392,6 +393,51 @@ test("opens a non-Git VCS checkout through the workspace API", async () => {
     await client.close();
     await daemon.close();
     await rm(root, { recursive: true, force: true });
+  }
+}, 60_000);
+
+test("manages a provider working copy from the selected project", async () => {
+  const fixture = await createWorkingCopyTestPlugin();
+  const { plugin, source, project } = fixture;
+  const daemon = await createTestPaseoDaemon({ pluginsEnabled: true });
+  const client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws` });
+  try {
+    await client.connect();
+    expect((await client.installDirectoryPlugin(plugin)).status).toBe("running");
+    const result = await client.createWorkspace({
+      source: { kind: "worktree", cwd: project, branchName: "review", baseBranch: "main" },
+    });
+    expect(result.error).toBeNull();
+    const workspace = result.workspace!;
+    const cwd = workspace.workspaceDirectory;
+    const root = path.dirname(cwd);
+    expect(path.basename(cwd)).toBe("project");
+    expect(root).not.toBe(source);
+    expect(workspace.vcs?.capabilities).toEqual(
+      expect.arrayContaining(["worktree", "deleteWorkingCopy", "reconnectWorkingCopy"]),
+    );
+    const edit = path.join(cwd, "edit");
+    await writeFile(edit, "local edit");
+    const remove = () =>
+      client.archiveWorkspace(workspace.id, undefined, { deleteWorkingCopy: true, force: true });
+    expect(await remove()).toMatchObject({
+      error: expect.stringContaining("Protected local edit"),
+      archivedAt: null,
+    });
+    await writeFile(path.join(root, "offline"), "");
+    await client.restoreWorkspace(workspace.id);
+    expect(await readFile(edit, "utf8")).toBe("local edit");
+    expect(await client.getCheckoutStatus(cwd)).toMatchObject({
+      vcs: { status: { branch: "review", dirty: true } },
+    });
+    await rm(edit);
+    expect(await remove()).toMatchObject({ error: null, removedDirectory: true });
+    await expect(client.restoreWorkspace(workspace.id)).rejects.toThrow("deleted");
+    await expect(stat(root)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await client.close();
+    await daemon.close();
+    await fixture.cleanup();
   }
 }, 60_000);
 

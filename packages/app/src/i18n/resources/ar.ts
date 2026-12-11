@@ -518,6 +518,12 @@ export const ar: TranslationResources = {
     },
   },
   workspace: {
+    workingCopy: {
+      delete: "حذف نسخة العمل",
+      reconnect: "إعادة توصيل نسخة العمل",
+      confirmDelete: "هل تريد حذف نسخة العمل في {{path}} وأرشفة مساحة العمل هذه؟",
+      connected: "تم توصيل نسخة العمل",
+    },
     route: {
       loading: "جارٍ تحميل مساحة العمل",
       connecting: "الاتصال",
