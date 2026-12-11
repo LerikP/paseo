@@ -1,3 +1,14 @@
+import { readFile, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { createWorkingCopyTestPlugin } from "../../../server/src/server/test-utils/working-copy-plugin";
+import {
+  connectNewWorkspaceDaemonClient,
+  openProjectViaDaemon,
+  openNewWorkspaceComposer,
+  selectWorkspaceIsolation,
+  submitNewWorkspaceEmpty,
+  assertNewWorkspaceSidebarAndHeader,
+} from "../support/helpers/new-workspace";
 import type { Locator } from "@playwright/test";
 import { test, expect, type Page } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
@@ -109,6 +120,50 @@ async function rejectNextLabelAssignment(page: Page): Promise<void> {
 }
 
 test.describe("Command center workspace management", () => {
+  test("confirms deletion and reconnects a provider working copy", async ({ page }) => {
+    const fixture = await createWorkingCopyTestPlugin();
+    const client = await connectNewWorkspaceDaemonClient();
+    const previous = await client.getDaemonConfig();
+    try {
+      await client.patchDaemonConfig({ pluginsEnabled: true });
+      await client.installDirectoryPlugin(fixture.plugin);
+      const project = await openProjectViaDaemon(client, fixture.project);
+      await gotoAppShell(page);
+      await openNewWorkspaceComposer(page, project);
+      await selectWorkspaceIsolation(page, "worktree");
+      await submitNewWorkspaceEmpty(page);
+      const workspace = await assertNewWorkspaceSidebarAndHeader(page, {
+        client,
+        serverId: getServerId(),
+        previousWorkspaceId: project.workspaceId,
+        projectDisplayName: project.projectDisplayName,
+        assertHeader: false,
+      });
+      expect(path.basename(workspace.workspaceDirectory)).toBe("project");
+      const edit = path.join(workspace.workspaceDirectory, "edit");
+      await writeFile(edit, "keep this edit");
+      page.once("dialog", (dialog) => dialog.dismiss());
+      await runCommand(page, "delete working copy", "Delete working copy");
+      await expect(workspaceRow(page, workspace.workspaceId)).toBeVisible();
+      page.once("dialog", (dialog) => dialog.accept());
+      await runCommand(page, "delete working copy", "Delete working copy");
+      await expect(page.getByText("Protected local edit", { exact: false }).first()).toBeVisible();
+      await writeFile(path.join(path.dirname(workspace.workspaceDirectory), "offline"), "");
+      await runCommand(page, "reconnect working copy", "Reconnect working copy");
+      await expect(page.getByText("Working copy connected", { exact: true }).first()).toBeVisible();
+      expect(await readFile(edit, "utf8")).toBe("keep this edit");
+      await rm(edit);
+      page.once("dialog", (dialog) => dialog.accept());
+      await runCommand(page, "delete working copy", "Delete working copy");
+      await expect(workspaceRow(page, workspace.workspaceId)).toBeHidden();
+    } finally {
+      await client.removePlugin("working-copy-test").catch(() => undefined);
+      await client.patchDaemonConfig({ pluginsEnabled: previous.config.pluginsEnabled ?? false });
+      await client.close();
+      await fixture.cleanup();
+    }
+  });
+
   test("renames the active workspace while its sidebar row is unmounted", async ({ page }) => {
     const workspace = await seedWorkspace({ repoPrefix: "cc-rename-" });
 

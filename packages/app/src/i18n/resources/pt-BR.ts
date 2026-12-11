@@ -522,6 +522,12 @@ export const ptBR: TranslationResources = {
     },
   },
   workspace: {
+    workingCopy: {
+      delete: "Excluir cópia de trabalho",
+      reconnect: "Reconectar cópia de trabalho",
+      confirmDelete: "Excluir a cópia de trabalho em {{path}} e arquivar este espaço de trabalho?",
+      connected: "Cópia de trabalho conectada",
+    },
     route: {
       loading: "Carregando workspace",
       connecting: "Conectando",

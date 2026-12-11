@@ -3758,13 +3758,16 @@ export class DaemonClientCore {
   async archiveWorkspace(
     workspaceId: string,
     requestId?: string,
-    options?: { force?: boolean },
+    options?: { force?: boolean; deleteWorkingCopy?: boolean },
   ): Promise<ArchiveWorkspacePayload> {
+    if (options?.deleteWorkingCopy && !this.lastServerInfoMessage?.features?.vcsWorkingCopies)
+      throw new Error("Update the host to delete a VCS working copy");
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
         type: "archive_workspace_request",
         workspaceId,
+        ...(options?.deleteWorkingCopy ? { deleteWorkingCopy: true } : {}),
         ...(options?.force === true ? { force: true } : {}),
       },
       responseType: "archive_workspace_response",

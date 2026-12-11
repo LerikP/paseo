@@ -518,6 +518,12 @@ export const zhCN: TranslationResources = {
     },
   },
   workspace: {
+    workingCopy: {
+      delete: "删除工作副本",
+      reconnect: "重新连接工作副本",
+      confirmDelete: "删除 {{path}} 的工作副本并归档此工作区？",
+      connected: "工作副本已连接",
+    },
     route: {
       loading: "正在加载 workspace",
       connecting: "正在连接",

@@ -44,6 +44,23 @@ const ForgeInvocationSchema = z.discriminatedUnion("operation", [
 ]);
 export type ForgeInvocation = z.infer<typeof ForgeInvocationSchema>;
 
+export const WorkingCopyInvocationSchema = z.discriminatedUnion("operation", [
+  z.object({
+    operation: z.literal("createWorkingCopy"),
+    options: z.object({
+      path: z.string(),
+      branch: z.string(),
+      baseRef: z.string().optional(),
+      untrusted: z.boolean(),
+    }),
+  }),
+  z.object({
+    operation: z.enum(["deleteWorkingCopy", "reconnectWorkingCopy", "workingCopyState"]),
+    path: z.string(),
+  }),
+]);
+export type WorkingCopyInvocation = z.infer<typeof WorkingCopyInvocationSchema>;
+
 export const VcsInvocationSchema = z.discriminatedUnion("operation", [
   z.object({
     operation: z.literal("diff"),
@@ -59,6 +76,7 @@ export const VcsInvocationSchema = z.discriminatedUnion("operation", [
     paths: z.array(z.string()).min(1),
     staged: z.boolean(),
   }),
+  ...WorkingCopyInvocationSchema.options,
   z.object({ operation: z.literal("push") }),
   z.object({ operation: z.literal("pull") }),
   z.object({ operation: z.literal("switchBranch"), branch: z.string() }),
@@ -73,6 +91,15 @@ export const VcsInvocationSchema = z.discriminatedUnion("operation", [
   }),
 ]);
 export type VcsInvocation = z.infer<typeof VcsInvocationSchema>;
+
+export function isWorkingCopyInvocation(request: VcsInvocation): request is WorkingCopyInvocation {
+  return (
+    request.operation === "createWorkingCopy" ||
+    request.operation === "deleteWorkingCopy" ||
+    request.operation === "reconnectWorkingCopy" ||
+    request.operation === "workingCopyState"
+  );
+}
 
 export interface PluginProviderMetadata {
   requiresConfiguration?: boolean;

@@ -863,7 +863,20 @@ Each method receives the absolute checkout root as its first argument.
 Keep the registration returned by `registerVcsProvider`. When the working copy changes outside Paseo,
 call `registration.changed(root)` to refresh status, history, and open diffs.
 
-To offer isolated workspaces, register a worktree manager in the same plugin with `create` and
+Implement `workingCopyState(sourceRoot, path)` alongside the working copy operations you support.
+Report `connected`, `disconnected`, or `missing` from the provider's records. An unmounted copy
+can still have a branch and local edits. Paseo checks this state after a failed operation.
+
+| Method                                   | Paseo action                                           | Provider contract                                                                                                                                                                 |
+| ---------------------------------------- | ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `createWorkingCopy(sourceRoot, options)` | New isolated workspace                                 | Create at `options.path` on `options.branch`. A supplied `baseRef` starts a new branch. Otherwise check out the existing branch. Honor `untrusted` when running repository hooks. |
+| `deleteWorkingCopy(sourceRoot, path)`    | Delete working copy in Command Center                  | Refuse protected copies and deletions that would lose work. Throw an error with the reason.                                                                                       |
+| `reconnectWorkingCopy(sourceRoot, path)` | Reconnect working copy in Command Center, or unarchive | Reattach the existing copy at its recorded path with its current branch and edits.                                                                                                |
+
+After creation and reconnection, `detect` must recognize the working copy and its project subdirectory.
+Archiving a workspace managed through this contract keeps the working copy. Deleting it requires confirmation.
+
+Existing plugins can also offer isolated workspaces. Register a worktree manager in the same plugin with `create` and
 `remove`, and implement VCS `status`. Create the checkout at `request.path` using the requested
 branch and base. Your VCS provider must recognize that checkout and its subdirectories. Return
 `dirty` and the number of unpublished commits in `aheadBehind.ahead` so Paseo can check for data

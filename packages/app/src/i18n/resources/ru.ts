@@ -522,6 +522,13 @@ export const ru: TranslationResources = {
     },
   },
   workspace: {
+    workingCopy: {
+      delete: "Удалить рабочую копию",
+      reconnect: "Переподключить рабочую копию",
+      confirmDelete:
+        "Удалить рабочую копию по пути {{path}} и архивировать это рабочее пространство?",
+      connected: "Рабочая копия подключена",
+    },
     route: {
       loading: "Загрузка рабочего пространства",
       connecting: "Подключение",

@@ -97,6 +97,7 @@ export interface ArchiveResult {
 }
 
 export interface ArchiveByScopeRequest {
+  deleteWorkingCopy?: boolean;
   scope: ArchiveScope;
   force?: boolean;
   requestId: string;
@@ -221,12 +222,20 @@ async function archiveByScopeWithPriority(
       }
       checkpoint();
 
+      if (request.deleteWorkingCopy) {
+        await deleteSelectedWorkingCopy(dependencies, target);
+        removedDirectory = true;
+      }
       const { archivedAgents, archivedWorkspaceIds } = await archiveTargetRecords(
         dependencies,
         targetWorkspaceIds,
-        { requestId: request.requestId, checkpoint, archivedAt },
+        {
+          requestId: request.requestId,
+          checkpoint: removedDirectory ? () => {} : checkpoint,
+          archivedAt,
+        },
       );
-      checkpoint();
+      if (!removedDirectory) checkpoint();
 
       if (target.backing?.mainRepoRoot) {
         try {
@@ -242,7 +251,11 @@ async function archiveByScopeWithPriority(
         }
       }
 
-      if (target.backing !== null) {
+      if (
+        target.backing !== null &&
+        !removedDirectory &&
+        !target.backing.vcs?.capabilities?.includes("workingCopyState")
+      ) {
         const removal = await maybeRemoveDirectory(
           dependencies,
           { requestId: request.requestId, force: request.force ?? false, checkpoint },
@@ -274,6 +287,38 @@ async function archiveByScopeWithPriority(
     return dependencies.workspaceArchiveOperations.withCheckout(checkoutPath, runArchive);
   }
   return runArchive();
+}
+
+async function deleteSelectedWorkingCopy(deps: ArchiveDependencies, target: ArchiveTarget) {
+  const backing = target.backing;
+  if (
+    !target.workspaceIds.length ||
+    !backing?.registryProven ||
+    !backing.vcs?.capabilities?.includes("deleteWorkingCopy") ||
+    !backing.vcs.capabilities.includes("workingCopyState") ||
+    backing.worktreeManagerPluginId !== backing.vcs.providerId
+  )
+    throw new Error("This workspace does not own a deletable VCS working copy");
+  if (
+    !(await isDirectoryUnreferenced(
+      await deps.listActiveWorkspaces(),
+      backing,
+      new Set(target.workspaceIds),
+      deps,
+    ))
+  )
+    throw new Error("Another active workspace uses this working copy");
+  await removeProviderWorktree({
+    vcs: backing.vcs,
+    path: backing.path,
+    source: backing.mainRepoRoot,
+    reason: "archive",
+    force: false,
+    resolveProvider: (cwd) =>
+      deps.workspaceGitService.resolveVcsProvider?.(cwd) ?? Promise.resolve(null),
+  });
+  deps.workspaceGitService.invalidateWorktrees();
+  deps.github.invalidate({ cwd: backing.path });
 }
 
 async function resolveArchiveCheckoutPath(
@@ -927,7 +972,11 @@ export async function archivePersistedWorkspaceRecord(input: {
   const archivedAt = input.archivedAt ?? new Date().toISOString();
   let head: string | null = null;
   let branch: string | null | undefined;
-  if (existingWorkspace.vcs && existingWorkspace.isPaseoOwnedWorktree) {
+  if (
+    existingWorkspace.vcs &&
+    existingWorkspace.isPaseoOwnedWorktree &&
+    !existingWorkspace.vcs.capabilities?.includes("workingCopyState")
+  ) {
     const owner = await input.resolveProvider?.(existingWorkspace.cwd);
     if (owner?.checkout.providerId === existingWorkspace.vcs.providerId)
       branch = (await owner.status())?.branch;

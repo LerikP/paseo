@@ -1,3 +1,4 @@
+import { isWorkingCopyInvocation, type WorkingCopyInvocation } from "./plugin-process-protocol.js";
 import { PluginAgentTools } from "./agent-tools.js";
 import { PluginHookHandlers } from "./lifecycle/index.js";
 import { evaluateBundle } from "./bundle-evaluator.js";
@@ -144,6 +145,7 @@ export function createPluginWorker(options: {
   >();
   let worktreeManager: WorktreeManagerRegistration | null = null;
   let forgeProvider: ForgeProviderRegistration | undefined;
+  const workingCopyMutations = new Map<string, Promise<void>>();
   let vcsProvider: VcsProviderRegistration | null = null;
   const worktreeRequests = new Map<string, AbortController>();
   let readySent = false;
@@ -1021,6 +1023,38 @@ export function createPluginWorker(options: {
     return forgeProvider.createPullRequest(input);
   }
 
+  // IPC timeouts leave plugin callbacks running. An inspection must observe their settled state.
+  async function invokeWorkingCopy(
+    provider: VcsProviderRegistration,
+    root: string,
+    request: WorkingCopyInvocation,
+  ) {
+    if (request.operation === "workingCopyState") {
+      await workingCopyMutations.get(root)?.catch(() => {});
+      if (!provider.workingCopyState) throw new Error("Missing working copy inspection");
+      return provider.workingCopyState(root, request.path);
+    }
+    const mutate = async () => {
+      if (request.operation === "createWorkingCopy" && provider.createWorkingCopy)
+        return provider.createWorkingCopy(root, request.options);
+      if (request.operation === "deleteWorkingCopy" && provider.deleteWorkingCopy)
+        return provider.deleteWorkingCopy(root, request.path);
+      if (request.operation === "reconnectWorkingCopy" && provider.reconnectWorkingCopy)
+        return provider.reconnectWorkingCopy(root, request.path);
+      throw new Error(`VCS provider does not support ${request.operation}`);
+    };
+    if (workingCopyMutations.has(root))
+      throw new Error("Another working copy operation is in progress");
+    const done = mutate();
+    workingCopyMutations.set(root, done);
+    try {
+      await done;
+      return null;
+    } finally {
+      workingCopyMutations.delete(root);
+    }
+  }
+
   async function invokeVcs({
     cwd,
     request,
@@ -1034,6 +1068,7 @@ export function createPluginWorker(options: {
       if (!handler) throw new Error(`VCS provider does not support ${key}`);
       return handler;
     }
+    if (isWorkingCopyInvocation(request)) return invokeWorkingCopy(provider, cwd, request);
     switch (request.operation) {
       case "discard":
         await method("discard").call(provider, cwd, request.paths);
@@ -1057,26 +1092,7 @@ export function createPluginWorker(options: {
       case "diff":
         return method("diff").call(provider, cwd, request.comparison);
       case "detect": {
-        const checkout = await provider.detect(cwd);
-        if (!checkout) return null;
-        const operations = [
-          "status",
-          "history",
-          "branches",
-          "diff",
-          "commit",
-          "push",
-          "pull",
-          "switchBranch",
-          "renameBranch",
-          "commitFile",
-          "discard",
-          "setStaged",
-        ] as const;
-        return {
-          ...checkout,
-          capabilities: operations.filter((key) => typeof provider[key] === "function"),
-        };
+        return detectVcsCheckout(provider, cwd);
       }
       case "status":
         return (await vcsProvider.status?.(cwd)) ?? null;
@@ -1444,4 +1460,31 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     }
     if (worker) for (const handler of handlers) handler(raw as PluginProcessRequest);
   });
+}
+
+async function detectVcsCheckout(provider: VcsProviderRegistration, cwd: string) {
+  const checkout = await provider.detect(cwd);
+  if (!checkout) return null;
+  const operations = [
+    "status",
+    "history",
+    "branches",
+    "diff",
+    "commit",
+    "push",
+    "pull",
+    "switchBranch",
+    "renameBranch",
+    "commitFile",
+    "discard",
+    "setStaged",
+    "workingCopyState",
+    "createWorkingCopy",
+    "deleteWorkingCopy",
+    "reconnectWorkingCopy",
+  ] as const;
+  return {
+    ...checkout,
+    capabilities: operations.filter((key) => typeof provider[key] === "function"),
+  };
 }

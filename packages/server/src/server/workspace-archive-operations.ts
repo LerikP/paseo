@@ -17,7 +17,7 @@ interface PendingArchive {
 }
 
 type LaneEntry =
-  | ({ kind: "archiving"; force: boolean } & PendingArchive)
+  | ({ kind: "archiving"; force: boolean | "deleteWorkingCopy" } & PendingArchive)
   | {
       kind: "restoring";
       pendingArchive: PendingArchive | null;
@@ -75,7 +75,7 @@ export class WorkspaceArchiveOperations {
   archive(
     workspaceId: string,
     run: (signal: AbortSignal) => Promise<ArchiveResult>,
-    force = false,
+    force: boolean | "deleteWorkingCopy" = false,
   ): Promise<WorkspaceArchiveOutcome> {
     const current = this.lanes.get(workspaceId);
     if (current?.kind === "archiving") {

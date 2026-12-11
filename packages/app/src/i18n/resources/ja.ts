@@ -523,6 +523,12 @@ export const ja: TranslationResources = {
     },
   },
   workspace: {
+    workingCopy: {
+      delete: "作業コピーを削除",
+      reconnect: "作業コピーを再接続",
+      confirmDelete: "{{path}} の作業コピーを削除し、このワークスペースをアーカイブしますか？",
+      connected: "作業コピーを接続しました",
+    },
     route: {
       loading: "ワークスペースを読み込み中",
       connecting: "接続中",

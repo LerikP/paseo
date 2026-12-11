@@ -1,7 +1,14 @@
 import type { CheckoutCommands } from "./checkout/commands.js";
 import { areEquivalentPaths, isPathInsideRoot, normalizePathForIdentity } from "../utils/path.js";
 import type { WorkspaceRegistry } from "./workspace-registry.js";
-import type { VcsBranch, VcsBranchQuery, VcsComparison, VcsHistory } from "@getpaseo/plugin/server";
+import type {
+  VcsBranch,
+  VcsBranchQuery,
+  VcsComparison,
+  VcsHistory,
+  VcsWorkingCopyCreateOptions,
+  VcsWorkingCopyState,
+} from "@getpaseo/plugin/server";
 import type {
   ParsedDiffFile,
   WorkspaceVcsCheckout,
@@ -11,6 +18,10 @@ import type {
 /** Operations bound to the checkout and plugin process that claimed it. */
 export interface WorkspaceVcsProvider extends CheckoutCommands {
   checkout: WorkspaceVcsCheckout;
+  workingCopyState?(path: string): Promise<VcsWorkingCopyState>;
+  createWorkingCopy?(options: VcsWorkingCopyCreateOptions): Promise<void>;
+  deleteWorkingCopy?(path: string): Promise<void>;
+  reconnectWorkingCopy?(path: string): Promise<void>;
   onChange(listener: () => void): () => void;
   status(): Promise<WorkspaceVcsStatus | null>;
   switchBranch(branch: string): Promise<{ source: "local" | "remote" }>;

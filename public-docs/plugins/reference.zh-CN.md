@@ -629,6 +629,18 @@ Paseo 使用插件 ID 标识提供程序。`detect(cwd)` 应返回包含工作�
 保存 `registerVcsProvider` 返回的注册对象。在 Paseo 外部更改工作副本后，调用
 `registration.changed(root)` 刷新状态、提交历史和已打开的差异视图。
 
+实现工作副本操作时，同时实现 `workingCopyState(sourceRoot, path)`。根据提供程序的记录返回
+`connected`、`disconnected` 或 `missing`。未挂载的副本仍可保留分支和本地修改。
+操作失败后，Paseo 会检查此状态。
+
+| 方法                                     | Paseo 操作                     | 提供程序约定                                                                                                                          |
+| ---------------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `createWorkingCopy(sourceRoot, options)` | 新建隔离工作区                 | 在 `options.path` 创建副本。提供 `baseRef` 时，从该引用创建 `options.branch` 分支；否则检出已有分支。运行仓库钩子时遵循 `untrusted`。 |
+| `deleteWorkingCopy(sourceRoot, path)`    | 在命令中心删除工作副本         | 拒绝删除受保护的副本，或会丢失工作的副本。抛出错误说明原因。                                                                          |
+| `reconnectWorkingCopy(sourceRoot, path)` | 在命令中心重新连接，或取消归档 | 在记录的路径重新连接现有副本，保留分支和本地修改。                                                                                    |
+
+创建或重新连接后，`detect` 必须能识别工作副本及其项目子目录。归档工作区会保留通过此接口管理的工作副本。删除需要确认。
+
 如需支持隔离工作区，请在同一插件中注册实现 `create` 和 `remove` 的 worktree 管理器，并实现 VCS 的
 `status` 方法。根据请求的分支和基准在 `request.path` 创建工作副本。VCS 提供程序应能识别该工作副本
 及其子目录。通过 `dirty` 和 `aheadBehind.ahead` 分别返回本地更改状态和未发布提交数，以便 Paseo 在删除

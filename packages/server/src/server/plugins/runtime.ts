@@ -1,5 +1,6 @@
 import { defaultForgeRegistry } from "../../services/forge-registry.js";
 import { createPluginForgeService } from "./forge.js";
+import { isWorkingCopyInvocation } from "./plugin-process-protocol.js";
 import { validateWorktreePath } from "../../utils/worktree-path.js";
 import type { PluginHookPayload } from "@getpaseo/plugin/server";
 import type { PluginLifecycleBeforeName, PluginWireBeforeRequests } from "./lifecycle/index.js";
@@ -403,7 +404,11 @@ function isWorktreeManagerRequest(message: PluginProcessRequest): boolean {
 
 function requestTimeoutMs(message: PluginProcessRequest): number | null {
   if (message.type === "tool.call") return TOOL_CALL_TIMEOUT_MS;
-  if (isWorktreeManagerRequest(message)) return WORKTREE_MANAGER_TIMEOUT_MS;
+  if (
+    isWorktreeManagerRequest(message) ||
+    (message.type === "vcs.invoke" && isWorkingCopyInvocation(message.request))
+  )
+    return WORKTREE_MANAGER_TIMEOUT_MS;
   // An updater runs as long as it needs; daemon shutdown aborts it.
   if (message.type === "provider.installation.update") return null;
   return REQUEST_TIMEOUT_MS;
@@ -1013,12 +1018,37 @@ export class PluginRuntime {
           cwd: checkout.root,
         });
       };
+      const supports = (operation: string) =>
+        checkout.capabilities.includes("workingCopyState") &&
+        checkout.capabilities.includes(operation);
       return {
+        workingCopyState: supports("workingCopyState")
+          ? async (target) =>
+              z
+                .enum(["connected", "disconnected", "missing"])
+                .parse(await invoke({ operation: "workingCopyState", path: target }))
+          : undefined,
+        createWorkingCopy: supports("createWorkingCopy")
+          ? async (options) => {
+              await invoke({ operation: "createWorkingCopy", options });
+            }
+          : undefined,
+        deleteWorkingCopy: supports("deleteWorkingCopy")
+          ? async (target) => {
+              await invoke({ operation: "deleteWorkingCopy", path: target });
+            }
+          : undefined,
+        reconnectWorkingCopy: supports("reconnectWorkingCopy")
+          ? async (target) => {
+              await invoke({ operation: "reconnectWorkingCopy", path: target });
+            }
+          : undefined,
         checkout: {
           ...checkout,
           providerId: plugin.id,
           capabilities:
-            plugin.worktreeManager?.hasRemove && checkout.capabilities.includes("status")
+            supports("createWorkingCopy") ||
+            (plugin.worktreeManager?.hasRemove && checkout.capabilities.includes("status"))
               ? [...checkout.capabilities, "worktree"]
               : checkout.capabilities,
         },

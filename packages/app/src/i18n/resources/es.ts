@@ -523,6 +523,13 @@ export const es: TranslationResources = {
     },
   },
   workspace: {
+    workingCopy: {
+      delete: "Eliminar copia de trabajo",
+      reconnect: "Reconectar copia de trabajo",
+      confirmDelete:
+        "¿Eliminar la copia de trabajo en {{path}} y archivar este espacio de trabajo?",
+      connected: "Copia de trabajo conectada",
+    },
     route: {
       loading: "Cargando espacio de trabajo",
       connecting: "Conectando",
