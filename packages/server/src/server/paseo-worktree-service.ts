@@ -95,10 +95,12 @@ async function createPaseoWorktreeWithPriority(
       });
     }
     await maybeMarkFirstAgentBranchAutoNameEligible({ createdWorktree, input });
-    const workspaceCwd = mapWorkspaceRelativeCwdToWorktree({
-      relativeWorkspaceCwd: workspaceCwdPlan.relativeWorkspaceCwd,
-      targetWorktreePath: createdWorktree.worktree.worktreePath,
-    });
+    const workspaceCwd =
+      createdWorktree.projectRoot ??
+      mapWorkspaceRelativeCwdToWorktree({
+        relativeWorkspaceCwd: workspaceCwdPlan.relativeWorkspaceCwd,
+        targetWorktreePath: createdWorktree.worktree.worktreePath,
+      });
     if (!(await isDirectory(workspaceCwd))) {
       throw new Error(`Selected project directory is missing from the worktree: ${workspaceCwd}`);
     }
@@ -134,7 +136,9 @@ async function createPaseoWorktreeWithPriority(
       untrustedSource: createdWorktree.untrustedSource,
     });
 
-    deps.github.invalidate({ cwd: createdWorktree.worktree.worktreePath });
+    deps.github.invalidate({
+      cwd: createdWorktree.vcs?.root ?? createdWorktree.worktree.worktreePath,
+    });
 
     return {
       worktree: createdWorktree.worktree,

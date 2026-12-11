@@ -1,8 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, realpath } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { ZodError } from "zod";
 import { createNameId } from "mnemonic-id";
-import type { PluginWorktreeCreateRequest, VcsWorkingCopyState } from "@getpaseo/plugin/server";
+import type {
+  PluginWorktreeCreateRequest,
+  VcsWorkingCopyCreateOptions,
+  VcsWorkingCopyState,
+} from "@getpaseo/plugin/server";
 import type { WorkspaceVcsCheckout } from "@getpaseo/protocol/messages";
 import { resolvePaseoWorktreesBaseRoot, slugify } from "../../utils/worktree.js";
 import { areEquivalentPaths, isPathInsideRoot } from "../../utils/path.js";
@@ -21,28 +26,28 @@ export async function createProviderWorktree(
 ): Promise<CreateWorktreeCoreResult> {
   const { root, providerId } = provider.checkout;
   const managers = deps.worktreeManagers;
-  const service = deps.workspaceGitService;
+  const resolveProvider = deps.workspaceGitService?.resolveVcsProvider?.bind(
+    deps.workspaceGitService,
+  );
   if (
     !provider.checkout.capabilities?.includes("worktree") ||
     (!provider.createWorkingCopy && !managers) ||
-    !service?.resolveVcsProvider
+    !resolveProvider
   )
     throw new Error(`VCS provider ${providerId} does not manage isolated workspaces`);
   const request = await prepareCreateRequest(input, deps, provider);
   const directory = request.path;
   const untrustedSource = (await deps.sourceTrust?.(root)) ?? undefined;
   const { createWorkingCopy, workingCopyState } = provider;
+  let projectRoot: string | undefined;
   if (createWorkingCopy && workingCopyState) {
-    if ((await workingCopyState(directory)) !== "missing")
-      throw new Error(`The provider already has a working copy at ${directory}`);
-    await verifyWorkingCopyMutation(workingCopyState, directory, "connected", () =>
-      createWorkingCopy({
-        path: directory,
-        branch: request.branch,
-        baseRef: request.kind === "branch-off" ? request.baseRef : undefined,
-        untrusted: Boolean(untrustedSource),
-      }),
-    );
+    projectRoot = await createProviderWorkingCopy(createWorkingCopy, workingCopyState, {
+      path: directory,
+      sourceProjectDirectory: resolve(input.cwd),
+      branch: request.branch,
+      baseRef: request.kind === "branch-off" ? request.baseRef : undefined,
+      untrusted: Boolean(untrustedSource),
+    });
   } else {
     const managed = await managers?.createWorktree(
       { ...request, untrusted: Boolean(untrustedSource) },
@@ -53,11 +58,7 @@ export async function createProviderWorktree(
         `VCS provider ${providerId} did not create its assigned worktree: ${directory}`,
       );
   }
-  const owner = await verifyProviderWorktree(
-    providerId,
-    directory,
-    await service.resolveVcsProvider(directory),
-  );
+  const owner = await verifyCreatedProject(providerId, directory, projectRoot, resolveProvider);
   return {
     worktree: {
       worktreePath: directory,
@@ -70,10 +71,43 @@ export async function createProviderWorktree(
         ? { kind: "branch-off", branchName: request.branch, baseBranch: request.baseRef }
         : { kind: "checkout-branch", branchName: request.branch },
     vcs: owner.checkout,
+    projectRoot,
     untrustedSource,
     repoRoot: root,
     created: true,
   };
+}
+
+async function verifyCreatedProject(
+  providerId: string,
+  directory: string,
+  projectRoot: string | undefined,
+  resolveProvider: (cwd: string) => Promise<WorkspaceVcsProvider | null>,
+) {
+  const root = projectRoot ?? directory;
+  if (!isAbsolute(root) || resolve(root) !== root || !isPathInsideRoot(directory, root))
+    throw new Error(`Invalid project root for working copy ${directory}: ${root}`);
+  return verifyProviderWorktree(providerId, root, resolveProvider);
+}
+
+async function createProviderWorkingCopy(
+  create: NonNullable<WorkspaceVcsProvider["createWorkingCopy"]>,
+  inspect: InspectWorkingCopy,
+  options: VcsWorkingCopyCreateOptions,
+) {
+  const { path } = options;
+  if ((await inspect(path)).state !== "missing")
+    throw new Error(`The provider already has a working copy at ${path}`);
+  const { reply, inspection } = await verifyWorkingCopyMutation(inspect, path, "connected", () =>
+    create(options),
+  );
+  if (
+    reply &&
+    inspection.projectRoot &&
+    !areEquivalentPaths(reply.projectRoot, inspection.projectRoot)
+  )
+    throw new Error(`The provider reported conflicting project roots for ${path}`);
+  return reply?.projectRoot ?? inspection.projectRoot;
 }
 
 async function prepareCreateRequest(
@@ -127,19 +161,20 @@ async function initialCreateRequest(
 export async function verifyProviderWorktree(
   providerId: string,
   root: string,
-  provider: WorkspaceVcsProvider | null | undefined,
+  resolveProvider: (cwd: string) => Promise<WorkspaceVcsProvider | null | undefined>,
 ) {
+  if (
+    !(await lstat(root)).isDirectory() ||
+    !areEquivalentPaths(await realpath(root), resolve(root))
+  )
+    throw new Error(`Isolated workspace path has changed: ${root}`);
+  const provider = await resolveProvider(root);
   if (
     !provider ||
     provider.checkout.providerId !== providerId ||
     !areEquivalentPaths(provider.checkout.root, root)
   )
     throw new Error(`VCS provider ${providerId} cannot open ${root}`);
-  if (
-    !(await lstat(root)).isDirectory() ||
-    !areEquivalentPaths(await realpath(root), resolve(root))
-  )
-    throw new Error(`Isolated workspace path has changed: ${root}`);
   return provider;
 }
 
@@ -153,23 +188,42 @@ export async function worktreePathExists(path: string) {
   }
 }
 
-/** A plugin can finish a mutation before the IPC reply is lost. Inspect before reporting its outcome. */
-export async function verifyWorkingCopyMutation(
-  inspect: (path: string) => Promise<VcsWorkingCopyState>,
+type InspectWorkingCopy = NonNullable<WorkspaceVcsProvider["workingCopyState"]>;
+
+export async function inspectRecordedWorkingCopy(
+  inspect: InspectWorkingCopy,
+  path: string,
+  projectRoot: string,
+) {
+  const snapshot = await inspect(path);
+  if (snapshot.projectRoot && !areEquivalentPaths(snapshot.projectRoot, projectRoot))
+    throw new Error(`The provider reported a different project root for ${path}`);
+  return snapshot;
+}
+
+/** Inspect after a lost IPC reply without running the mutation again. */
+export async function verifyWorkingCopyMutation<T>(
+  inspect: InspectWorkingCopy,
   path: string,
   expected: VcsWorkingCopyState,
-  mutate: () => Promise<void>,
+  mutate: () => Promise<T>,
 ) {
+  let reply: T | undefined;
   try {
-    await mutate();
+    reply = await mutate();
   } catch (error) {
-    if ((await inspect(path).catch(() => null)) !== expected) throw error;
-    return;
+    // A malformed success reply is a contract error, even if inspection reports success.
+    if (error instanceof ZodError) throw error;
+    const inspection = await inspect(path).catch(() => null);
+    if (inspection?.state !== expected) throw error;
+    return { inspection, reply };
   }
-  if ((await inspect(path)) !== expected)
+  const inspection = await inspect(path);
+  if (inspection.state !== expected)
     throw new Error(
       `The provider did not report the expected working copy state (${expected}) at ${path}`,
     );
+  return { inspection, reply };
 }
 
 export async function resolveWorkingCopySource(
@@ -178,7 +232,7 @@ export async function resolveWorkingCopySource(
   source: string | null,
   resolveProvider: (cwd: string) => Promise<WorkspaceVcsProvider | null>,
 ) {
-  if (!source || !areEquivalentPaths(path, vcs.root) || isPathInsideRoot(path, source))
+  if (!source || !isPathInsideRoot(path, vcs.root) || isPathInsideRoot(path, source))
     throw new Error("Missing isolated workspace ownership");
   if (
     !areEquivalentPaths(await realpath(dirname(path)), dirname(path)) ||
@@ -206,17 +260,14 @@ export async function removeProviderWorktree(input: {
   resolveProvider: (cwd: string) => Promise<WorkspaceVcsProvider | null>;
 }) {
   const { vcs, path, source, managers } = input;
-  if (!source || !areEquivalentPaths(path, vcs.root) || isPathInsideRoot(path, source))
+  if (!source || isPathInsideRoot(path, source))
     throw new Error("Missing isolated workspace ownership");
   if (vcs.capabilities?.includes("workingCopyState")) {
     await deleteProviderCopy(vcs, path, source, input.resolveProvider);
     return;
   }
-  const owner = await verifyProviderWorktree(
-    vcs.providerId,
-    path,
-    await input.resolveProvider(path),
-  );
+  if (!areEquivalentPaths(path, vcs.root)) throw new Error("Missing isolated workspace ownership");
+  const owner = await verifyProviderWorktree(vcs.providerId, path, input.resolveProvider);
   const status = await owner.status();
   if (!input.force && (!status?.aheadBehind || status.dirty || status.aheadBehind.ahead > 0))
     throw new Error(
@@ -247,9 +298,9 @@ async function deleteProviderCopy(
   const { workingCopyState, deleteWorkingCopy } = owner;
   if (!workingCopyState || !deleteWorkingCopy)
     throw new Error(`VCS provider ${vcs.providerId} does not support working copy deletion`);
-  const state = await workingCopyState(path);
+  const { state } = await inspectRecordedWorkingCopy(workingCopyState, path, vcs.root);
   if (state === "connected")
-    await verifyProviderWorktree(vcs.providerId, path, await resolveProvider(path));
+    await verifyProviderWorktree(vcs.providerId, vcs.root, resolveProvider);
   if (state !== "missing") {
     await verifyWorkingCopyMutation(workingCopyState, path, "missing", () =>
       deleteWorkingCopy(path),

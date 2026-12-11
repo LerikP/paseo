@@ -441,6 +441,129 @@ test("manages a provider working copy from the selected project", async () => {
   }
 }, 60_000);
 
+test("opens the provider project root and retains the backing copy across restarts", async () => {
+  const { temp, source, plugin, options } = await nestedWorkingCopyFixture();
+  let daemon = await createTestPaseoDaemon(options);
+  let client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws` });
+  try {
+    await client.connect();
+    expect((await client.installDirectoryPlugin(plugin)).status).toBe("running");
+    for (const branch of ["returned", "lost"]) {
+      const created = await client.createWorkspace({
+        source: {
+          kind: "worktree",
+          cwd: path.join(source, "selected"),
+          branchName: branch,
+          baseBranch: "main",
+        },
+      });
+      expect(created.error).toBeNull();
+      const copy = await readFile(path.join(source, branch), "utf8");
+      const project = path.join(copy, "apps", "editor");
+      expect(created.workspace).toMatchObject({
+        workspaceDirectory: project,
+        vcs: { root: project },
+      });
+      const id = created.workspace!.id;
+      await writeFile(path.join(project, "edit"), branch);
+      await writeFile(path.join(copy, "offline"), "");
+      await client.close();
+      await daemon.close();
+      daemon = await createTestPaseoDaemon({
+        ...options,
+        plugins: { "nested-copy": { source: "directory", path: plugin, enabled: true } },
+      });
+      client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws` });
+      await client.connect();
+      await writeFile(path.join(copy, "changed"), "");
+      await expect(client.restoreWorkspace(id)).rejects.toThrow("different project root");
+      expect(
+        await client.archiveWorkspace(id, undefined, { deleteWorkingCopy: true }),
+      ).toMatchObject({
+        error: expect.stringContaining("different project root"),
+        archivedAt: null,
+      });
+      expect((await stat(path.join(copy, "offline"))).isFile()).toBe(true);
+      await rm(path.join(copy, "changed"));
+      await client.restoreWorkspace(id);
+      expect(await readFile(path.join(project, "edit"), "utf8")).toBe(branch);
+      expect(
+        await client.archiveWorkspace(id, undefined, { deleteWorkingCopy: true }),
+      ).toMatchObject({
+        error: null,
+        removedDirectory: true,
+      });
+      await expect(stat(copy)).rejects.toMatchObject({ code: "ENOENT" });
+    }
+  } finally {
+    await client.close();
+    await daemon.close();
+    await rm(temp, { recursive: true, force: true });
+  }
+}, 90_000);
+
+test("rejects invalid provider project roots and rolls back a failed workspace registration", async () => {
+  const { temp, source, plugin, options } = await nestedWorkingCopyFixture();
+  const daemon = await createTestPaseoDaemon(options);
+  const client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws` });
+  try {
+    await client.connect();
+    expect((await client.installDirectoryPlugin(plugin)).status).toBe("running");
+    const foreign = path.join(temp, "foreign-plugin");
+    await mkdir(foreign);
+    await writeFile(
+      path.join(foreign, "paseo-plugin.json"),
+      JSON.stringify({
+        id: "another-owner",
+        requirements: { paseo: ">=0.21.0" },
+      }),
+    );
+    await writeFile(
+      path.join(foreign, "index.server.ts"),
+      `
+      import path from "node:path";
+      import { existsSync } from "node:fs";
+      export default function contribute(server) {
+        server.registerVcsProvider({ detect(cwd) {
+          return existsSync(path.join(cwd, "foreign-owner")) ? { root: cwd } : null;
+        } });
+        return () => {};
+      }
+    `,
+    );
+    expect((await client.installDirectoryPlugin(foreign)).status).toBe("running");
+    const create = (branchName: string) =>
+      client.createWorkspace({
+        source: { kind: "worktree", cwd: source, branchName, baseBranch: "main" },
+      });
+    for (const [branch, reason] of [
+      ["outside", "Invalid project root"],
+      ["relative", "Invalid project root"],
+      ["wrong-root", "cannot open"],
+      ["wrong-owner", "cannot open"],
+      ["link", "path has changed"],
+      ["conflicting", "conflicting project roots"],
+    ] as const) {
+      expect(await create(branch)).toMatchObject({
+        workspace: null,
+        error: expect.stringContaining(reason),
+      });
+    }
+    // Fail config seeding after the checkout and its owner have been verified.
+    await mkdir(path.join(source, "paseo.json"));
+    const failed = await create("rollback");
+    expect(failed.workspace).toBeNull();
+    expect(failed.error).toContain(path.join(source, "paseo.json"));
+    const copy = await readFile(path.join(source, "rollback"), "utf8");
+    await expect(stat(copy)).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await stat(source)).isDirectory()).toBe(true);
+  } finally {
+    await client.close();
+    await daemon.close();
+    await rm(temp, { recursive: true, force: true });
+  }
+}, 60_000);
+
 test("uses a plugin forge from a separate non-Git VCS checkout", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "paseo-plugin-forge-"));
   const checkout = path.join(root, "checkout");
@@ -552,6 +675,86 @@ test("uses a plugin forge from a separate non-Git VCS checkout", async () => {
     await rm(root, { recursive: true, force: true });
   }
 }, 60_000);
+
+async function nestedWorkingCopyFixture() {
+  const temp = await realpath(await mkdtemp(path.join(tmpdir(), "paseo-provider-project-")));
+  const source = path.join(temp, "source");
+  const plugin = path.join(temp, "plugin");
+  const home = path.join(temp, "state");
+  await Promise.all([mkdir(path.join(source, "selected"), { recursive: true }), mkdir(plugin)]);
+  await writeFile(
+    path.join(plugin, "paseo-plugin.json"),
+    JSON.stringify({
+      id: "nested-copy",
+      requirements: { paseo: ">=0.21.0" },
+    }),
+  );
+  await writeFile(
+    path.join(plugin, "index.server.ts"),
+    `
+    import path from "node:path";
+    import { existsSync, mkdirSync, readFileSync, rmSync, unlinkSync, writeFileSync, symlinkSync } from "node:fs";
+    export default function contribute(server) {
+      const source = ${JSON.stringify(source)};
+      const project = copy => path.join(copy, "apps", "editor");
+      const marker = copy => path.join(copy, "branch");
+      server.registerVcsProvider({
+        detect(cwd) {
+          if (cwd === source || cwd === path.join(source, "selected")) return { root: source };
+          const copy = path.dirname(path.dirname(cwd));
+          if (cwd === project(copy) && existsSync(marker(copy)) && !existsSync(path.join(copy, "offline")))
+            return { root: cwd };
+          return null;
+        },
+        workingCopyState(root, copy) {
+          if (root !== source) throw new Error("Wrong source");
+          if (!existsSync(marker(copy))) return "missing";
+          const state = existsSync(path.join(copy, "offline")) ? "disconnected" : "connected";
+          if (existsSync(path.join(copy, "changed")) || readFileSync(marker(copy), "utf8") === "conflicting")
+            return { state, projectRoot: path.join(copy, "other") };
+          return readFileSync(marker(copy), "utf8") === "lost" ? { state, projectRoot: project(copy) } : state;
+        },
+        createWorkingCopy(root, {path: copy, branch, sourceProjectDirectory}) {
+          if (["returned", "lost"].includes(branch) && sourceProjectDirectory !== path.join(source, "selected"))
+            throw new Error("Wrong selected project");
+          mkdirSync(copy);
+          mkdirSync(project(copy), {recursive: true});
+          writeFileSync(marker(copy), branch);
+          writeFileSync(path.join(source, branch), copy);
+          if (branch === "lost") throw new Error("Create reply lost");
+          if (branch === "wrong-owner") writeFileSync(path.join(project(copy), "foreign-owner"), "");
+          if (branch === "outside") return {projectRoot: source};
+          if (branch === "relative") return {projectRoot: "apps/editor"};
+          if (branch === "wrong-root") return {projectRoot: path.dirname(project(copy))};
+          if (branch === "link") {
+            const link = path.join(copy, "link");
+            symlinkSync(source, link, "junction");
+            return {projectRoot: link};
+          }
+          return {projectRoot: project(copy)};
+        },
+        reconnectWorkingCopy(root, copy) {
+          unlinkSync(path.join(copy, "offline"));
+          throw new Error("Reconnect reply lost");
+        },
+        deleteWorkingCopy(root, copy) {
+          if (!existsSync(marker(copy))) throw new Error("Wrong copy");
+          rmSync(copy, { recursive: true });
+          throw new Error("Delete reply lost");
+        },
+      });
+      return () => {};
+    }
+  `,
+  );
+  const options = {
+    pluginsEnabled: true,
+    paseoHomeRoot: home,
+    staticDir: path.join(temp, "static"),
+    cleanup: false,
+  };
+  return { temp, source, plugin, options };
+}
 
 function git(cwd: string, args: string[]): string {
   return execFileSync(

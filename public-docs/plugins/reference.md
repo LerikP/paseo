@@ -873,7 +873,15 @@ can still have a branch and local edits. Paseo checks this state after a failed 
 | `deleteWorkingCopy(sourceRoot, path)`    | Delete working copy in Command Center                  | Refuse protected copies and deletions that would lose work. Throw an error with the reason.                                                                                       |
 | `reconnectWorkingCopy(sourceRoot, path)` | Reconnect working copy in Command Center, or unarchive | Reattach the existing copy at its recorded path with its current branch and edits.                                                                                                |
 
-After creation and reconnection, `detect` must recognize the working copy and its project subdirectory.
+If the project has its own checkout root inside the copy, use `options.sourceProjectDirectory`
+to select the corresponding directory and return `{ projectRoot }` from `createWorkingCopy`.
+Use an absolute directory inside `options.path` with no symlink components. After creation and
+reconnection, `detect(projectRoot)` must return that same root. Persist it with the assigned path
+and report `{ state, projectRoot }` from `workingCopyState` for connected and disconnected copies.
+Paseo uses this record if the create reply is lost. Inspection, deletion, and reconnection always
+receive the assigned path. Providers that return nothing keep the source project's relative
+directory inside the new copy.
+
 Archiving a workspace managed through this contract keeps the working copy. Deleting it requires confirmation.
 
 Existing plugins can also offer isolated workspaces. Register a worktree manager in the same plugin with `create` and

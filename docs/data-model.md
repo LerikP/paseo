@@ -22,7 +22,9 @@ preserves `displayName` and `baseBranch`. `WorkspaceProvisioningService` owns th
 registry writes, so directory opens, agent imports, and worktree creation all enter through that
 service instead of constructing records independently. The workspace record is then the durable
 placement authority: `cwd` is the exact execution directory, while `worktreeRoot` is the backing
-checkout root. They intentionally differ for an exact subproject inside a worktree. Archive,
+checkout root. They intentionally differ for an exact subproject inside a worktree. For a provider-created
+copy, `worktreeRoot` identifies the entire copy for lifecycle operations. `vcs.root` identifies the
+project checkout claimed by the provider and can be a subdirectory of that copy. Archive,
 restore, branch auto-name, and descriptor flows consume those persisted facts rather than
 rediscovering ownership from a directory that may already be gone. Reconciliation may refresh
 mutable placement facts, but never changes `projectId`, `cwd`, `displayName`, or `baseBranch`.

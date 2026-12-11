@@ -1,6 +1,10 @@
 import { defaultForgeRegistry } from "../../services/forge-registry.js";
 import { createPluginForgeService } from "./forge.js";
-import { isWorkingCopyInvocation } from "./plugin-process-protocol.js";
+import {
+  isWorkingCopyInvocation,
+  WorkingCopyProjectSchema,
+  WorkingCopyInspectionSchema,
+} from "./plugin-process-protocol.js";
 import { validateWorktreePath } from "../../utils/worktree-path.js";
 import type { PluginHookPayload } from "@getpaseo/plugin/server";
 import type { PluginLifecycleBeforeName, PluginWireBeforeRequests } from "./lifecycle/index.js";
@@ -1024,13 +1028,14 @@ export class PluginRuntime {
       return {
         workingCopyState: supports("workingCopyState")
           ? async (target) =>
-              z
-                .enum(["connected", "disconnected", "missing"])
-                .parse(await invoke({ operation: "workingCopyState", path: target }))
+              WorkingCopyInspectionSchema.parse(
+                await invoke({ operation: "workingCopyState", path: target }),
+              )
           : undefined,
         createWorkingCopy: supports("createWorkingCopy")
           ? async (options) => {
-              await invoke({ operation: "createWorkingCopy", options });
+              const reply = await invoke({ operation: "createWorkingCopy", options });
+              return reply === null ? undefined : WorkingCopyProjectSchema.parse(reply);
             }
           : undefined,
         deleteWorkingCopy: supports("deleteWorkingCopy")

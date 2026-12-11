@@ -8,6 +8,7 @@ import type {
   VcsHistory,
   VcsWorkingCopyCreateOptions,
   VcsWorkingCopyState,
+  VcsWorkingCopyProject,
 } from "@getpaseo/plugin/server";
 import type {
   ParsedDiffFile,
@@ -18,8 +19,8 @@ import type {
 /** Operations bound to the checkout and plugin process that claimed it. */
 export interface WorkspaceVcsProvider extends CheckoutCommands {
   checkout: WorkspaceVcsCheckout;
-  workingCopyState?(path: string): Promise<VcsWorkingCopyState>;
-  createWorkingCopy?(options: VcsWorkingCopyCreateOptions): Promise<void>;
+  workingCopyState?(path: string): Promise<{ state: VcsWorkingCopyState; projectRoot?: string }>;
+  createWorkingCopy?(options: VcsWorkingCopyCreateOptions): Promise<void | VcsWorkingCopyProject>;
   deleteWorkingCopy?(path: string): Promise<void>;
   reconnectWorkingCopy?(path: string): Promise<void>;
   onChange(listener: () => void): () => void;
@@ -65,19 +66,19 @@ export async function createWorkspaceVcsResolver(
         records.find(
           (workspace) =>
             workspace.isPaseoOwnedWorktree &&
-            workspace.worktreeRoot &&
-            areEquivalentPaths(workspace.worktreeRoot, checkout.root),
+            workspace.vcs &&
+            areEquivalentPaths(workspace.vcs.root, checkout.root),
         )?.mainRepoRoot ?? checkout.root;
       const paths = new Map<string, { path: string; createdAt: string; branchName?: string }>();
       for (const workspace of records) {
         if (
           workspace.isPaseoOwnedWorktree &&
           workspace.mainRepoRoot &&
-          workspace.worktreeRoot &&
+          workspace.vcs &&
           areEquivalentPaths(workspace.mainRepoRoot, source)
         )
-          paths.set(workspace.worktreeRoot, {
-            path: workspace.worktreeRoot,
+          paths.set(workspace.vcs.root, {
+            path: workspace.vcs.root,
             createdAt: workspace.createdAt,
             branchName: workspace.branch ?? undefined,
           });

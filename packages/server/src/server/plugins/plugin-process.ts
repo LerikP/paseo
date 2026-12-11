@@ -145,7 +145,7 @@ export function createPluginWorker(options: {
   >();
   let worktreeManager: WorktreeManagerRegistration | null = null;
   let forgeProvider: ForgeProviderRegistration | undefined;
-  const workingCopyMutations = new Map<string, Promise<void>>();
+  const workingCopyMutations = new Map<string, Promise<unknown>>();
   let vcsProvider: VcsProviderRegistration | null = null;
   const worktreeRequests = new Map<string, AbortController>();
   let readySent = false;
@@ -1048,8 +1048,7 @@ export function createPluginWorker(options: {
     const done = mutate();
     workingCopyMutations.set(root, done);
     try {
-      await done;
-      return null;
+      return (await done) ?? null;
     } finally {
       workingCopyMutations.delete(root);
     }

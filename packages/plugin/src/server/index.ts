@@ -7,6 +7,8 @@ export type {
   VcsHistory,
   VcsProviderRegistration,
   VcsWorkingCopyCreateOptions,
+  VcsWorkingCopyInspection,
+  VcsWorkingCopyProject,
   VcsWorkingCopyState,
 } from "./vcs.js";
 export type {

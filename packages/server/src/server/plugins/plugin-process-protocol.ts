@@ -44,11 +44,18 @@ const ForgeInvocationSchema = z.discriminatedUnion("operation", [
 ]);
 export type ForgeInvocation = z.infer<typeof ForgeInvocationSchema>;
 
+export const WorkingCopyProjectSchema = z.object({ projectRoot: z.string().min(1) });
+export const WorkingCopyInspectionSchema = z.union([
+  z.enum(["connected", "disconnected", "missing"]).transform((state) => ({ state })),
+  WorkingCopyProjectSchema.extend({ state: z.enum(["connected", "disconnected"]) }),
+]);
+
 export const WorkingCopyInvocationSchema = z.discriminatedUnion("operation", [
   z.object({
     operation: z.literal("createWorkingCopy"),
     options: z.object({
       path: z.string(),
+      sourceProjectDirectory: z.string().optional(),
       branch: z.string(),
       baseRef: z.string().optional(),
       untrusted: z.boolean(),

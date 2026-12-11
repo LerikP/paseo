@@ -140,7 +140,7 @@ export function reconcileWorkspacePlacement(input: {
   ) {
     if (
       observed.vcs?.providerId !== input.workspace.vcs.providerId ||
-      observed.vcs.root !== input.workspace.worktreeRoot
+      observed.vcs.root !== input.workspace.vcs.root
     )
       return null;
     if (isDeepStrictEqual(observed.vcs, input.workspace.vcs)) return null;

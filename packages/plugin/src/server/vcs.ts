@@ -24,7 +24,7 @@ export interface VcsHistory {
 }
 
 export interface VcsCheckout {
-  /** Absolute root of this working copy. */
+  /** Absolute checkout root recognized by detect and used for VCS operations. */
   root: string;
   /** Forge registry identifier, when the provider knows the review service. */
   forge?: string;
@@ -32,8 +32,20 @@ export interface VcsCheckout {
 
 export type VcsWorkingCopyState = "connected" | "disconnected" | "missing";
 
+export interface VcsWorkingCopyProject {
+  /** Absolute checkout directory to open, at or below the assigned working copy path. */
+  projectRoot: string;
+}
+
+export type VcsWorkingCopyInspection =
+  | VcsWorkingCopyState
+  | (VcsWorkingCopyProject & { state: "connected" | "disconnected" });
+
 export interface VcsWorkingCopyCreateOptions {
+  /** Assigned location of the whole copy, also passed to inspect, delete, and reconnect. */
   path: string;
+  /** Exact project directory selected in the source checkout. */
+  sourceProjectDirectory?: string;
   branch: string;
   /** Omitted when checking out an existing branch. */
   baseRef?: string;
@@ -42,8 +54,14 @@ export interface VcsWorkingCopyCreateOptions {
 
 export interface VcsProviderRegistration {
   /** Inspect provider-owned state, including copies whose directory is unmounted. */
-  workingCopyState?(root: string, path: string): VcsWorkingCopyState | Promise<VcsWorkingCopyState>;
-  createWorkingCopy?(root: string, options: VcsWorkingCopyCreateOptions): void | Promise<void>;
+  workingCopyState?(
+    root: string,
+    path: string,
+  ): VcsWorkingCopyInspection | Promise<VcsWorkingCopyInspection>;
+  createWorkingCopy?(
+    root: string,
+    options: VcsWorkingCopyCreateOptions,
+  ): void | VcsWorkingCopyProject | Promise<void | VcsWorkingCopyProject>;
   /** Refuse protected copies and any deletion that would lose local work. */
   deleteWorkingCopy?(root: string, path: string): void | Promise<void>;
   /** Reattach the existing copy in place, preserving its branch and files. */

@@ -74,6 +74,8 @@ export interface CreateWorktreeCoreDeps {
 
 export interface CreateWorktreeCoreResult {
   worktree: CreatedWorktree;
+  /** Explicit project selection returned by a VCS working copy provider. */
+  projectRoot?: string;
   vcs?: import("@getpaseo/protocol/messages").WorkspaceVcsCheckout;
   intent: WorktreeCreationIntent;
   untrustedSource?: UntrustedWorkspaceSource;

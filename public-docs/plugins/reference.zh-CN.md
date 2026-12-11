@@ -639,7 +639,14 @@ Paseo 使用插件 ID 标识提供程序。`detect(cwd)` 应返回包含工作�
 | `deleteWorkingCopy(sourceRoot, path)`    | 在命令中心删除工作副本         | 拒绝删除受保护的副本，或会丢失工作的副本。抛出错误说明原因。                                                                          |
 | `reconnectWorkingCopy(sourceRoot, path)` | 在命令中心重新连接，或取消归档 | 在记录的路径重新连接现有副本，保留分支和本地修改。                                                                                    |
 
-创建或重新连接后，`detect` 必须能识别工作副本及其项目子目录。归档工作区会保留通过此接口管理的工作副本。删除需要确认。
+如果项目在副本中有独立的检出根目录，请根据 `options.sourceProjectDirectory` 选择对应的目录，
+并从 `createWorkingCopy` 返回 `{ projectRoot }`。使用 `options.path` 内不含符号链接的绝对目录。
+创建或重新连接后，`detect(projectRoot)` 必须返回该根目录。将它与分配的路径一起持久保存。
+副本已连接或已断开时，从 `workingCopyState` 返回 `{ state, projectRoot }`，
+以便 Paseo 在创建响应丢失后恢复项目。检查、删除和重新连接始终使用分配的副本路径。
+未返回结果的提供程序仍沿用源项目的相对目录。
+
+归档工作区会保留通过此接口管理的工作副本。删除需要确认。
 
 如需支持隔离工作区，请在同一插件中注册实现 `create` 和 `remove` 的 worktree 管理器，并实现 VCS 的
 `status` 方法。根据请求的分支和基准在 `request.path` 创建工作副本。VCS 提供程序应能识别该工作副本
