@@ -9,6 +9,10 @@ export function supportsCheckoutOperation(checkout: Checkout | null, operation: 
   return checkout?.isGit === true || checkout?.vcs?.capabilities?.includes(operation) === true;
 }
 
+export function getProviderForge(checkout: Checkout | null | undefined): string | undefined {
+  return checkout?.vcs?.forge;
+}
+
 export function canQueryCheckoutForge(checkout: Checkout | null | undefined): boolean {
-  return checkout?.isGit === true || Boolean(checkout?.vcs?.forge);
+  return checkout?.isGit === true || Boolean(getProviderForge(checkout));
 }

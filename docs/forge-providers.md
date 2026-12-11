@@ -4,7 +4,10 @@ Paseo's forge layer is a registry/manifest system. A forge is a runtime concern:
 shared protocol messages carry neutral/open facts, the server adapter owns
 behavior, and the app owns bundled presentation/runtime interpretation.
 
-The maintainer litmus test is the rule of thumb:
+For an independently distributed adapter that serves a VCS provider’s Pull Request panel,
+use the [server plugin SDK](../public-docs/plugins/reference.md#forge-adapters).
+
+For bundled forges, the maintainer rule of thumb is:
 
 > Adding a new forge means adding files in a new directory/module that implement
 > an interface, plus one entry in the centralized registry/manifest for that

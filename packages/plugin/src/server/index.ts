@@ -1,3 +1,4 @@
+export type { ForgeProviderRegistration, ForgePullRequest } from "./forge.js";
 export type {
   VcsBranch,
   VcsBranchQuery,

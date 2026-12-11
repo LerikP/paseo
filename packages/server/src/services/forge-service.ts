@@ -456,6 +456,8 @@ export function isOnDefaultBranch(
 }
 
 export interface ForgeService {
+  /** Explicit mutation support for SDK adapters. Built-ins use their native merge facts. */
+  actions?: "create"[];
   listPullRequests(options: ListPullRequestsOptions): Promise<PullRequestSummary[]>;
   listIssues(options: ListIssuesOptions): Promise<IssueSummary[]>;
   getPullRequest(options: GetPullRequestOptions): Promise<PullRequestSummary>;

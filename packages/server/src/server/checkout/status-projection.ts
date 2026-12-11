@@ -128,6 +128,7 @@ export function buildCheckoutPrStatusPayloadFromSnapshot({
   return {
     cwd,
     status: normalizeCheckoutPrStatusPayload(snapshot.forge.pullRequest, forge),
+    ...(snapshot.forge.actions && { forgeActions: snapshot.forge.actions }),
     githubFeaturesEnabled: snapshot.forge.featuresEnabled,
     authState: snapshot.forge.authState,
     ...(forge ? { forge } : {}),
