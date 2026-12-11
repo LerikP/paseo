@@ -1,4 +1,6 @@
-import { useCallback } from "react";
+import { Button } from "@/components/ui/button";
+import { Alert } from "@/components/ui/alert";
+import { useCallback, useState } from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
@@ -60,8 +62,37 @@ export function PullRequestContent(input: {
   return (
     <View style={styles.empty} testID="pull-request-empty-state">
       <Text style={styles.emptyTitle}>{t("panels.pullRequest.emptyTitle")}</Text>
-      <Text style={styles.emptyDescription}>{t("panels.pullRequest.emptyDescription")}</Text>
+      {input.prPane.canCreate ? (
+        <CreatePullRequestButton serverId={input.serverId} cwd={input.cwd} />
+      ) : (
+        <Text style={styles.emptyDescription}>{t("panels.pullRequest.emptyDescription")}</Text>
+      )}
     </View>
+  );
+}
+
+function CreatePullRequestButton({ serverId, cwd }: { serverId: string; cwd: string }) {
+  const { t } = useTranslation();
+  const [error, setError] = useState<string | null>(null);
+  const create = useCheckoutGitActionsStore((state) => state.createPr);
+  const pending = useCheckoutGitActionsStore(
+    (state) => state.getStatus({ serverId, cwd, actionId: "create-pr" }) === "pending",
+  );
+  const onCreate = useCallback(() => {
+    setError(null);
+    void create({ serverId, cwd }).catch((cause) =>
+      setError(
+        cause instanceof Error ? cause.message : t("workspace.git.actions.toasts.failedCreatePr"),
+      ),
+    );
+  }, [create, serverId, cwd, t]);
+  return (
+    <>
+      {error && <Alert size="sm" variant="error" description={error} />}
+      <Button accessibilityRole="button" loading={pending} onPress={onCreate}>
+        {t("workspace.git.actions.createPr.label")}
+      </Button>
+    </>
   );
 }
 

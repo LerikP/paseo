@@ -1039,13 +1039,13 @@ export class CheckoutSession {
       let title = msg.title?.trim() ?? "";
       let body = msg.body?.trim() ?? "";
 
-      if (!title || !body) {
+      const { service } = await this.requireForgeService(cwd);
+      if (!service.actions && (!title || !body)) {
         const generated = await this.gitMetadataGenerator.generatePullRequestText(cwd, msg.baseRef);
         if (!title) title = generated.title;
         if (!body) body = generated.body;
       }
 
-      const { service } = await this.requireForgeService(cwd);
       const { vcs } = await this.workspaceGitService.getSnapshot(cwd, { includeForge: false });
       let result: { url: string; number: number };
       if (vcs) {
@@ -1053,7 +1053,13 @@ export class CheckoutSession {
         const base = msg.baseRef ?? vcs.status?.baseRef;
         if (!head || !base)
           throw new Error("The checkout needs a head and a base branch to create a change request");
-        result = await service.createPullRequest({ cwd: vcs.root, title, body, head, base });
+        result = await service.createPullRequest({
+          cwd: vcs.root,
+          title: title || head,
+          body,
+          head,
+          base,
+        });
         service.invalidate({ cwd: vcs.root });
       } else {
         result = await createPullRequest(cwd, { title, body, base: msg.baseRef }, service, {

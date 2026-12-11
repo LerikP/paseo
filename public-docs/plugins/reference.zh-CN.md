@@ -634,6 +634,17 @@ Paseo 使用插件 ID 标识提供程序。`detect(cwd)` 应返回包含工作�
 及其子目录。通过 `dirty` 和 `aheadBehind.ahead` 分别返回本地更改状态和未发布提交数，以便 Paseo 在删除
 工作副本前检查数据丢失风险。实现 `restore` 后即可在原路径恢复已归档的工作副本。
 
+## Pull Request 面板适配器 {#forge-adapters}
+
+在服务端入口调用 `server.registerForge(adapter)`。插件清单中的 ID 即为 forge ID。
+VCS 提供程序在 `detect(cwd)` 的返回值中指定该 ID，即可为工作副本选择适配器，包括没有 Git 远程仓库的工作副本。
+
+从 `@getpaseo/plugin/server` 导入并实现 `ForgeProviderRegistration`。Paseo 通过 `cwd` 传入工作副本根目录，通过 `head` 传入当前分支。
+`getCurrentPullRequest({ cwd, head })` 返回 `ForgePullRequest`。如果该分支没有拉取请求，返回 `null`。评审链接须使用 HTTP 或 HTTPS。
+
+只读适配器只需实现查询。如需启用 **Create PR**，请实现 `createPullRequest({ cwd, head, base, title, body })` 并返回 `{ number, url }`。
+VCS 提供程序须报告与当前分支不同的 `baseRef`。从面板创建拉取请求时，初始标题为当前分支名。创建成功后，查询应返回新建的拉取请求。
+
 ## worktree 管理器 {#worktree-managers}
 
 **需要 Paseo 0.17**。在服务端入口 `index.server.ts` 中调用 `server.registerWorktreeManager()`，可将 Git worktree 的创建、移除和恢复委托给 Worktrunk 等外部工具，而无需由 Paseo 直接运行 `git worktree add` 和 `git worktree remove`。

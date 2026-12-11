@@ -46,6 +46,7 @@ import type { UsageReportEntry } from "@getpaseo/protocol/messages";
 const BUILTIN_PROVIDER_ID_SET: ReadonlySet<string> = new Set(BUILTIN_PROVIDER_IDS);
 
 interface PluginRuntimePort {
+  getForgeService?: PluginRuntime["getForgeService"];
   resolveVcsProvider?: PluginRuntime["resolveVcsProvider"];
   sessionAttachments?: PluginRuntime["sessionAttachments"];
   isToolPluginAvailable?: PluginRuntime["isToolPluginAvailable"];
@@ -243,6 +244,9 @@ export class PluginService {
   async drainEvents(): Promise<void> {
     await this.runtime.drainEvents?.();
   }
+
+  readonly getForgeService: PluginRuntime["getForgeService"] = (id) =>
+    this.runtime.getForgeService?.(id) ?? null;
 
   readonly resolveVcsProvider: PluginRuntime["resolveVcsProvider"] = async (
     cwd,

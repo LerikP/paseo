@@ -869,6 +869,19 @@ branch and base. Your VCS provider must recognize that checkout and its subdirec
 `dirty` and the number of unpublished commits in `aheadBehind.ahead` so Paseo can check for data
 loss before removal. Implement `restore` to recreate an archived checkout at its recorded path.
 
+## Pull Request panel adapters {#forge-adapters}
+
+Call `server.registerForge(adapter)` in your server entry. The forge ID is your plugin manifest ID.
+A VCS provider selects the adapter by returning that ID in `detect(cwd)`, including for checkouts without a Git remote.
+
+Implement `ForgeProviderRegistration` from `@getpaseo/plugin/server`. Paseo passes the checkout root as `cwd` and the current branch as `head`.
+Return a `ForgePullRequest` from `getCurrentPullRequest({ cwd, head })`, or `null` when the branch has no pull request.
+Use an HTTP or HTTPS URL for the review link.
+
+For a read-only adapter, implement only the lookup. To enable **Create PR**, implement `createPullRequest({ cwd, head, base, title, body })`
+and return `{ number, url }`. The VCS provider must report a `baseRef` distinct from the current branch.
+When the panel creates a pull request, it uses the branch name as the initial title. Subsequent lookups must return the created pull request.
+
 ## Worktree managers {#worktree-managers}
 
 **Requires Paseo 0.17.** Register a worktree manager from `index.server.ts` with

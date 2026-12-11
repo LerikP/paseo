@@ -27,6 +27,7 @@ import type {
   PluginWorktreeRestoreRequest,
   TunnelProviderRegistration,
   WorktreeManagerRegistration,
+  ForgeProviderRegistration,
   VcsProviderRegistration,
 } from "@getpaseo/plugin/server";
 import { randomUUID } from "node:crypto";
@@ -141,6 +142,7 @@ export function createPluginWorker(options: {
     }
   >();
   let worktreeManager: WorktreeManagerRegistration | null = null;
+  let forgeProvider: ForgeProviderRegistration | undefined;
   let vcsProvider: VcsProviderRegistration | null = null;
   const worktreeRequests = new Map<string, AbortController>();
   let readySent = false;
@@ -610,6 +612,12 @@ export function createPluginWorker(options: {
       registerProvider,
       registerUsageSource,
       registerWorktreeManager,
+      registerForge(provider) {
+        if (readySent || forgeProvider) throw new Error("Register one forge during plugin setup");
+        if (typeof provider.getCurrentPullRequest !== "function")
+          throw new Error("Forge requires getCurrentPullRequest");
+        forgeProvider = provider;
+      },
       registerVcsProvider(provider) {
         if (readySent) throw new Error("Register the VCS provider during plugin setup");
         if (vcsProvider) throw new Error("A VCS provider is already registered");
@@ -653,6 +661,9 @@ export function createPluginWorker(options: {
       subscriptions: subscriptions.catalog(),
       hooks: hooks.catalog(),
       worktreeManager: worktreeManagerCapabilities(),
+      forge: forgeProvider
+        ? { canCreate: typeof forgeProvider.createPullRequest === "function" }
+        : undefined,
       hasVcsProvider: vcsProvider !== null,
       tunnelProviders: tunnelProviderCatalog(),
       providers: [...providers.values()]
@@ -731,7 +742,7 @@ export function createPluginWorker(options: {
       message.type === "provider.installation.update" ||
       message.type === "provider.catalog_key" ||
       message.type === "usage.fetch" ||
-      message.type === "vcs.invoke" ||
+      isWorkspaceProviderInvocation(message) ||
       message.type === "usage.discover" ||
       message.type === "worktree.create" ||
       message.type === "worktree.remove" ||
@@ -938,6 +949,12 @@ export function createPluginWorker(options: {
     dispatchRequest(parsed.data);
   }
 
+  function isWorkspaceProviderInvocation(
+    message: PluginProcessRequest,
+  ): message is Extract<PluginProcessRequest, { type: "vcs.invoke" | "forge.invoke" }> {
+    return message.type === "vcs.invoke" || message.type === "forge.invoke";
+  }
+
   function dispatchRequest(message: PluginProcessRequest): void {
     if (message.type === "initialize") {
       void initialize(message).catch(async (error) => {
@@ -959,8 +976,10 @@ export function createPluginWorker(options: {
       return;
     }
     if (handleToolMessage(message)) return;
-    if (message.type === "vcs.invoke") {
-      void invokeVcs(message).then(
+    if (isWorkspaceProviderInvocation(message)) {
+      const result =
+        message.type === "vcs.invoke" ? invokeVcs(message) : invokeForge(message.request);
+      void result.then(
         (output) => send({ type: "result", requestId: message.requestId, output }),
         (error) =>
           send({ type: "error", requestId: message.requestId, error: describeError(error) }),
@@ -988,6 +1007,17 @@ export function createPluginWorker(options: {
     }
     if (message.type === "invoke") invoke(message);
     else handleSubscriptionMessage(message);
+  }
+
+  async function invokeForge(
+    request: Extract<PluginProcessRequest, { type: "forge.invoke" }>["request"],
+  ) {
+    if (!forgeProvider) throw new Error("No forge registered");
+    if (request.operation === "status")
+      return forgeProvider.getCurrentPullRequest({ cwd: request.cwd, head: request.head });
+    if (!forgeProvider.createPullRequest) throw new Error("Forge does not support creation");
+    const { operation: _, ...input } = request;
+    return forgeProvider.createPullRequest(input);
   }
 
   async function invokeVcs({

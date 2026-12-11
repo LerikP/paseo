@@ -25,6 +25,7 @@ export interface UsePrPaneDataOptions {
 }
 
 export interface UsePrPaneDataResult {
+  canCreate: boolean;
   data: PrPaneData | null;
   forge: Forge;
   prNumber: number | null;
@@ -146,6 +147,7 @@ export async function fetchPrPaneTimelinePage(
 }
 
 export interface SelectPrPaneStateInput {
+  forgeActions?: readonly string[];
   status: CheckoutPrStatus | null;
   statusPayloadError: CheckoutPrStatusPayloadError;
   statusError: Error | null;
@@ -176,6 +178,10 @@ export function selectPrPaneState(input: SelectPrPaneStateInput): UsePrPaneDataR
 
   return {
     data,
+    canCreate:
+      input.githubFeaturesEnabled &&
+      input.forgeActions?.includes("create") === true &&
+      !input.status,
     forge: input.forge ?? "github",
     prNumber: identity.prNumber,
     isLoading: input.statusIsLoading || timelinePending,
@@ -260,6 +266,7 @@ export function usePrPaneData({
 
   return selectPrPaneState({
     status,
+    forgeActions: checkoutPrStatus.forgeActions,
     statusPayloadError: checkoutPrStatus.payloadError,
     statusError: checkoutPrStatus.error,
     statusIsLoading: checkoutPrStatus.isLoading,

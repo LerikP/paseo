@@ -1,3 +1,5 @@
+import { defaultForgeRegistry } from "../../services/forge-registry.js";
+import { createPluginForgeService } from "./forge.js";
 import { validateWorktreePath } from "../../utils/worktree-path.js";
 import type { PluginHookPayload } from "@getpaseo/plugin/server";
 import type { PluginLifecycleBeforeName, PluginWireBeforeRequests } from "./lifecycle/index.js";
@@ -181,6 +183,7 @@ interface LoadedPlugin {
   subscriptionMethods: ReadonlySet<string>;
   subscriptions: Map<string, BufferedPluginSubscription>;
   hooks: string[];
+  forge?: { canCreate: boolean };
   hasVcsProvider: boolean;
   worktreeManager: PluginWorktreeManagerCapabilities | null;
   providers: readonly PluginProviderMetadata[];
@@ -952,6 +955,15 @@ export class PluginRuntime {
     return request;
   }
 
+  getForgeService(id: string) {
+    const plugin = this.plugins.get(id);
+    if (!plugin?.forge) return null;
+    return createPluginForgeService(id, plugin.forge.canCreate, async (request) => {
+      if (this.plugins.get(id) !== plugin) throw new Error(`Forge is unavailable: ${id}`);
+      return this.request(plugin, { type: "forge.invoke", requestId: randomUUID(), request });
+    });
+  }
+
   async resolveVcsProvider(
     cwd: string,
     preferredPluginId?: string,
@@ -1444,6 +1456,10 @@ export class PluginRuntime {
               session.socket.peerClosed();
             } else if (message.type === "ready") {
               if (settled) return;
+              if (message.forge && defaultForgeRegistry.has(pluginId)) {
+                fail(new Error(`Forge ID already registered: ${pluginId}`));
+                return;
+              }
               settled = true;
               clearTimeout(timeout);
               resolve(message);
@@ -1489,6 +1505,7 @@ export class PluginRuntime {
       subscriptionMethods: new Set(ready.subscriptions ?? []),
       subscriptions: new Map(),
       hooks: ready.hooks ?? [],
+      forge: ready.forge,
       hasVcsProvider: ready.hasVcsProvider ?? false,
       worktreeManager: ready.worktreeManager ?? null,
       providers: ready.providers ?? [],

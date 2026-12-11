@@ -165,6 +165,7 @@ export function readSyncRemotes(
 export interface BuildGitActionsInput extends SyncRemotes {
   vcsCapabilities?: readonly string[];
   providerForge?: string;
+  forgeActions?: readonly string[];
   isGit: boolean;
   githubFeaturesEnabled: boolean;
   /** Forge brand label (e.g. "GitHub", "GitLab") for forge-neutral unavailable copy. */
@@ -930,6 +931,9 @@ function shouldShowPullRequestAction(
   input: BuildGitActionsInput,
   id: PullRequestActionId,
 ): boolean {
+  if (input.forgeActions) {
+    return id === "pr" && (input.hasPullRequest || input.forgeActions.includes("create"));
+  }
   if (id === "pr") {
     return true;
   }
