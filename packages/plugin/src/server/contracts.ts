@@ -8,6 +8,7 @@ import type { PluginLifecycleRegistration } from "./lifecycle.js";
 import type { PluginNotifications } from "./notifications.js";
 import type { TunnelProviderRegistration } from "./tunnel.js";
 import type { WorktreeManagerRegistration } from "./worktree.js";
+import type { ForgeProviderRegistration } from "./forge.js";
 import type { VcsProviderRegistration } from "./vcs.js";
 
 export interface PluginHandlerContext {
@@ -75,6 +76,7 @@ export interface PluginServerContext extends PluginLifecycleRegistration {
   ): void;
   registerProvider(provider: ProviderRegistration): void;
   registerUsageSource(source: UsageSourceRegistration): void;
+  registerForge(provider: ForgeProviderRegistration): void;
   registerVcsProvider(provider: VcsProviderRegistration): { changed(root: string): void };
   registerWorktreeManager(manager: WorktreeManagerRegistration): () => void;
   registerTunnelProvider(provider: TunnelProviderRegistration): () => void;

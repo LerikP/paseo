@@ -1,4 +1,4 @@
-import { canQueryCheckoutForge } from "@/git/checkout-capabilities";
+import { canQueryCheckoutForge, getProviderForge } from "@/git/checkout-capabilities";
 import {
   AdaptiveWorkspaceChrome,
   type WorkspaceCompactHeaderTabs,
@@ -2973,17 +2973,18 @@ function WorkspaceScreenContent({
     [createTerminalMutation.isPending, pendingTerminalCreateInput],
   );
   const showCreateBrowserTab = getIsElectron();
+  const showPullRequest = hasPullRequest || Boolean(getProviderForge(checkoutQuery.data));
   const newTabLauncher = useMemo<NewTabLauncher>(
     () => ({
       showChanges: supportsChanges,
-      showPullRequest: hasPullRequest,
+      showPullRequest,
       showBrowser: showCreateBrowserTab,
       terminalDisabled: createTerminalDisabled,
       launch: launchWorkspaceTab,
     }),
     [
       createTerminalDisabled,
-      hasPullRequest,
+      showPullRequest,
       supportsChanges,
       launchWorkspaceTab,
       showCreateBrowserTab,

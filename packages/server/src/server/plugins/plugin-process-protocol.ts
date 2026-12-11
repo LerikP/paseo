@@ -31,6 +31,19 @@ import {
   DiffSubscribeRequestSchema,
 } from "@getpaseo/protocol/messages";
 
+const ForgeInvocationSchema = z.discriminatedUnion("operation", [
+  z.object({ operation: z.literal("status"), cwd: z.string(), head: z.string() }),
+  z.object({
+    operation: z.literal("create"),
+    cwd: z.string(),
+    head: z.string(),
+    base: z.string(),
+    title: z.string(),
+    body: z.string().optional(),
+  }),
+]);
+export type ForgeInvocation = z.infer<typeof ForgeInvocationSchema>;
+
 export const VcsInvocationSchema = z.discriminatedUnion("operation", [
   z.object({
     operation: z.literal("diff"),
@@ -215,6 +228,7 @@ export type PluginProcessRequest =
   | { type: "worktree.remove"; requestId: string; request: unknown }
   | { type: "worktree.restore"; requestId: string; request: unknown }
   | { type: "worktree.cancel"; requestId: string }
+  | { type: "forge.invoke"; requestId: string; request: ForgeInvocation }
   | { type: "vcs.invoke"; requestId: string; cwd: string; request: VcsInvocation }
   | { type: "tunnel.status"; requestId: string; providerId: string }
   | { type: "tunnel.status.cancel"; requestId: string }
@@ -268,6 +282,7 @@ export type PluginProcessMessage =
       subscriptions?: string[];
       providers: PluginProviderMetadata[];
       usageSources?: PluginUsageSourceMetadata[];
+      forge?: { canCreate: boolean };
       hasVcsProvider?: boolean;
       hooks?: string[];
       worktreeManager?: PluginWorktreeManagerCapabilities | null;
@@ -471,6 +486,13 @@ export const PluginProcessRequestSchema: z.ZodType<PluginProcessRequest> = z.dis
     z.object({ type: z.literal("hook.cancel"), requestId: z.string() }).strict(),
     z
       .object({
+        type: z.literal("forge.invoke"),
+        requestId: z.string(),
+        request: ForgeInvocationSchema,
+      })
+      .strict(),
+    z
+      .object({
         type: z.literal("vcs.invoke"),
         requestId: z.string(),
         cwd: z.string(),
@@ -608,6 +630,7 @@ export const PluginProcessMessageSchema: z.ZodType<PluginProcessMessage> = z.dis
         subscriptions: z.array(z.string()).optional(),
         providers: z.array(providerMetadataSchema),
         usageSources: z.array(usageSourceMetadataSchema).optional(),
+        forge: z.object({ canCreate: z.boolean() }).optional(),
         hasVcsProvider: z.boolean().optional(),
         hooks: hooksSchema.optional(),
         worktreeManager: worktreeManagerCapabilitiesSchema.nullable().optional(),

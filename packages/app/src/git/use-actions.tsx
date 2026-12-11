@@ -1,4 +1,4 @@
-import { canQueryCheckoutForge } from "./checkout-capabilities";
+import { canQueryCheckoutForge, getProviderForge } from "./checkout-capabilities";
 import { useSupportsCheckoutStaging } from "./use-checkout-staging";
 import { useState, useCallback, useEffect, useMemo, type ReactElement } from "react";
 import Info from "lucide-react-native/icons/info";
@@ -215,6 +215,7 @@ interface UseGitActionsInput {
 }
 
 interface UseGitActionsResult {
+  hasProviderForge: boolean;
   gitActions: GitActions;
   branchLabel: string;
   isGit: boolean;
@@ -339,12 +340,13 @@ export function useGitActions({
 
   const { status, isLoading: isStatusLoading } = useCheckoutStatusQuery({ serverId, cwd });
   const supportsStaging = useSupportsCheckoutStaging(serverId, status);
-  const providerForge = status && !status.isGit ? status.vcs?.forge : undefined;
+  const providerForge = getProviderForge(status);
   const { gitStatus, isGit, notGit, baseRef, currentBranch, hasUncommittedChanges, capabilities } =
     checkoutActionFacts(status);
 
   const {
     status: prStatus,
+    forgeActions,
     githubFeaturesEnabled,
     forge,
   } = useCheckoutPrStatusQuery({
@@ -705,7 +707,8 @@ export function useGitActions({
       isGit,
       vcsCapabilities: capabilities,
       providerForge,
-      githubFeaturesEnabled,
+      forgeActions,
+      githubFeaturesEnabled: githubFeaturesEnabled && (!providerForge || forge === providerForge),
       forgeBrandLabel: presentation.brandLabel,
       forgeChangeRequestNoun: presentation.changeRequestAbbrev,
       githubAutoMergeActionsEnabled,
@@ -829,6 +832,7 @@ export function useGitActions({
     isGit,
     capabilities,
     providerForge,
+    forgeActions,
     currentBranch,
     supportsStaging,
     handleStagedCommit,
@@ -906,6 +910,7 @@ export function useGitActions({
     gitActions,
     branchLabel,
     isGit,
+    hasProviderForge: Boolean(providerForge),
     archiveWorkspace: availableArchive(archiveController, handleArchiveWorkspace),
   };
 }

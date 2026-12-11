@@ -6651,6 +6651,8 @@ export type ForgeAuthState =
 export const ForgeAuthStateSchema = z.unknown().optional();
 
 const CheckoutPrStatusPayloadSchema = z.object({
+  /** Mutations available on this checkout when using a plugin forge. */
+  forgeActions: z.array(z.string()).optional(),
   cwd: z.string(),
   status: CheckoutPrStatusSchema.nullable(),
   githubFeaturesEnabled: z.boolean(),

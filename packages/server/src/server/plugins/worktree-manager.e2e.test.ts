@@ -395,6 +395,118 @@ test("opens a non-Git VCS checkout through the workspace API", async () => {
   }
 }, 60_000);
 
+test("uses a plugin forge from a separate non-Git VCS checkout", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "paseo-plugin-forge-"));
+  const checkout = path.join(root, "checkout");
+  const readOnlyCheckout = path.join(root, "read-only");
+  await Promise.all([mkdir(checkout), mkdir(readOnlyCheckout)]);
+  async function plugin(id: string, contribution: string) {
+    const directory = path.join(root, id);
+    await mkdir(directory);
+    await writeFile(
+      path.join(directory, "paseo-plugin.json"),
+      JSON.stringify({
+        id,
+        requirements: { paseo: ">=0.20.3" },
+      }),
+    );
+    await writeFile(
+      path.join(directory, "index.server.ts"),
+      `import path from "node:path";
+       export default function contribute(server) { ${contribution}; return () => {}; }`,
+    );
+    return directory;
+  }
+  const vcs = await plugin(
+    "test-working-copy",
+    `
+    server.registerVcsProvider({
+      detect(cwd) {
+        if (path.basename(cwd) === "read-only") return { root: cwd, forge: "test-read-only" };
+        return path.basename(cwd) === "checkout" ? { root: cwd, forge: "test-review" } : null;
+      },
+      branches() { return [{ name: "feature", committerDate: 1, hasLocal: true, hasRemote: false }]; },
+      status() { return { branch: "feature", baseRef: "trunk", dirty: false }; },
+    });
+  `,
+  );
+  const url = "http://127.0.0.1:8080/changes/42";
+  const review = await plugin(
+    "test-review",
+    `
+    let title = "Checkout review";
+    server.registerForge({
+      getCurrentPullRequest({ cwd, head }) {
+        if (path.basename(cwd) !== "checkout" || head !== "feature") throw new Error("Wrong checkout");
+        return { number: 42, title, url: ${JSON.stringify(url)}, state: "open", baseRefName: "trunk", headRefName: head };
+      },
+      createPullRequest(input) {
+        if (input.base !== "trunk" || input.head !== "feature") throw new Error("Wrong refs");
+        title = input.title;
+        return { number: 42, url: ${JSON.stringify(url)} };
+      },
+    });
+  `,
+  );
+  const readOnly = await plugin(
+    "test-read-only",
+    `
+    server.registerForge({ getCurrentPullRequest() { return null; } });
+  `,
+  );
+  const daemon = await createTestPaseoDaemon({ pluginsEnabled: true });
+  const client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws` });
+  try {
+    await client.connect();
+    expect((await client.installDirectoryPlugin(vcs)).status).toBe("running");
+    expect(
+      await client.createWorkspace({ source: { kind: "directory", path: checkout } }),
+    ).toMatchObject({ error: null });
+    expect(await client.checkoutPrStatus(checkout)).toMatchObject({ status: null });
+    expect((await client.installDirectoryPlugin(review)).status).toBe("running");
+    const current = () => client.checkoutPrStatus(checkout);
+    const expected = { number: 42, url, title: "Checkout review", state: "open" };
+    await expect
+      .poll(current)
+      .toMatchObject({ status: expected, forge: "test-review", forgeActions: ["create"] });
+    expect(await client.checkoutPrCreate(checkout, {})).toMatchObject({
+      number: 42,
+      url,
+      error: null,
+    });
+    await expect.poll(current).toMatchObject({ status: { title: "feature" } });
+    await client.disablePlugin("test-review");
+    await expect.poll(current).toMatchObject({ status: null, githubFeaturesEnabled: false });
+    expect(await client.checkoutPrCreate(checkout, {})).toMatchObject({
+      error: { message: expect.any(String) },
+    });
+    expect(await client.getCheckoutStatus(checkout)).toMatchObject({
+      vcs: { status: { branch: "feature" } },
+    });
+    expect(await client.getBranchSuggestions({ cwd: checkout })).toMatchObject({
+      error: null,
+      branches: ["feature"],
+    });
+    await client.enablePlugin("test-review");
+    await expect.poll(current).toMatchObject({ status: expected, forgeActions: ["create"] });
+    expect((await client.installDirectoryPlugin(readOnly)).status).toBe("running");
+    expect(await client.checkoutPrStatus(readOnlyCheckout)).toMatchObject({
+      forge: "test-read-only",
+      githubFeaturesEnabled: true,
+      status: null,
+      forgeActions: [],
+    });
+    expect(await client.checkoutPrCreate(readOnlyCheckout, {})).toMatchObject({
+      number: null,
+      error: { message: expect.stringContaining("does not support") },
+    });
+  } finally {
+    await client.close();
+    await daemon.close();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 60_000);
+
 function git(cwd: string, args: string[]): string {
   return execFileSync(
     "git",

@@ -240,7 +240,7 @@ export function useWorkspaceCommandCenterActions(): void {
     fields?.setupStatus ?? null,
     supportsSetupObservation,
   );
-  const { gitActions, isGit, archiveWorkspace } = useGitActions({
+  const { gitActions, isGit, hasProviderForge, archiveWorkspace } = useGitActions({
     serverId: serverId ?? "",
     workspaceId,
     cwd: cwd ?? "",
@@ -336,6 +336,7 @@ export function useWorkspaceCommandCenterActions(): void {
           canSplitPanes: supportsDesktopPaneSplits() && !isCompact,
           canOpenBrowserTabs: getIsElectron(),
           isGit,
+          hasProviderForge,
           canPin,
           canShowSetup,
         },
@@ -365,6 +366,7 @@ export function useWorkspaceCommandCenterActions(): void {
       copyPath,
       currentBranch,
       focusedTabs.length,
+      hasProviderForge,
       gitActions,
       isCompact,
       isGit,

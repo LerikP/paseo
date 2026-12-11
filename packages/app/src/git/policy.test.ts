@@ -214,6 +214,33 @@ describe("git-actions-policy", () => {
     );
     expect(actions.primary).toMatchObject({ id: "pr", unavailableMessage: undefined });
   });
+  it("only offers actions advertised by a plugin forge", () => {
+    const input = {
+      isGit: false,
+      providerForge: "review",
+      vcsCapabilities: ["status"],
+      isOnBaseBranch: false,
+      baseRefAvailable: true,
+      githubFeaturesEnabled: true,
+    };
+    expect(buildGitActions(createInput({ ...input, forgeActions: [] })).primary).toBeNull();
+    expect(buildGitActions(createInput({ ...input, forgeActions: ["create"] })).primary?.id).toBe(
+      "pr",
+    );
+    const existing = buildGitActions(
+      createInput({
+        ...input,
+        forgeActions: [],
+        hasPullRequest: true,
+        pullRequestUrl: "https://review.example/42",
+        pullRequestState: "open",
+        pullRequestMergeable: "MERGEABLE",
+      }),
+    );
+    expect(existing.primary?.id).toBe("pr");
+    expect(existing.secondary).toEqual([]);
+  });
+
   it("offers only registered VCS actions without requiring a Git remote", () => {
     const actions = buildGitActions(
       createInput({

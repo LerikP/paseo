@@ -1025,6 +1025,7 @@ async function assemblePaseoDaemon({
   });
   const github = createGitHubService();
   const forgeResolver = createForgeResolver({
+    getPluginService: pluginRuntime.getForgeService,
     createService: (forge) => (forge === "github" ? github : createForgeService(forge)),
   });
   const workspaceVcs = await createWorkspaceVcsResolver(
@@ -1041,6 +1042,9 @@ async function assemblePaseoDaemon({
       forgeResolver,
     },
   });
+  const unsubscribeForgeRegistrations = pluginRuntime.subscribe((id) =>
+    workspaceGitService.onForgeRegistrationChanged(id),
+  );
   const workspaceRuntimeStore = createWorkspaceRuntimeStore();
   workspaceGitService.onSnapshotUpdated((snapshot) => workspaceRuntimeStore.set(snapshot));
   workspaceRegistry.subscribeToMutations(async (mutation) => {
@@ -2229,6 +2233,7 @@ async function assemblePaseoDaemon({
       localCredential = null;
       await deleteLocalCredential(config.paseoHome);
       unsubscribePluginProviders();
+      unsubscribeForgeRegistrations();
       workspaceVcs.dispose?.();
       unsubscribeServiceTunnelStatus();
       await tunnelManager.closeAll().catch(() => undefined);

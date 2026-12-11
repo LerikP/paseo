@@ -227,6 +227,7 @@ export interface WorkspaceGitRuntimeSnapshot {
     diffStat: { additions: number; deletions: number } | null;
   };
   forge: {
+    actions?: string[];
     featuresEnabled: boolean;
     authState: ForgeAuthState;
     /**
@@ -994,6 +995,21 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     if (!forge) return null;
     const service = this.forgeResolver.getService(forge);
     return service ? { forge, service } : null;
+  }
+
+  onForgeRegistrationChanged(id: string): void {
+    for (const [cwd, retained] of this.retainedSnapshots) {
+      if (retained.snapshot.vcs?.forge === id) this.retainedSnapshots.delete(cwd);
+    }
+    for (const target of this.workspaceTargets.values()) {
+      if ((target.latestSnapshot ?? target.retainedSnapshot?.snapshot)?.vcs?.forge !== id) continue;
+      target.latestForgeLoadedAtMs = null;
+      this.scheduleWorkspaceRefresh(target, {
+        origin: "demand",
+        includeForge: true,
+        queueIfBusy: true,
+      });
+    }
   }
 
   registerWorkspace(
@@ -4219,7 +4235,11 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     if (!target.closed) {
       target.stopVcsObservation = provider.onChange(() => {
         target.vcsChangeSequence++;
-        this.scheduleWorkspaceRefresh(target, { origin: "observation", queueIfBusy: true });
+        this.scheduleWorkspaceRefresh(target, {
+          origin: "observation",
+          includeForge: Boolean(checkout.forge),
+          queueIfBusy: true,
+        });
       });
     }
     const changeSequence = target.vcsChangeSequence;
@@ -4236,12 +4256,16 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
         if (service) {
           try {
             const review = await service.getCurrentPullRequestStatus({
-              cwd: target.cwd,
+              cwd: checkout.root,
               headRef: status.branch,
               force: request.force,
               reason: request.reason,
             });
             snapshot.forge = buildForgeSnapshotFromStatus(review, checkout.forge);
+            snapshot.forge.actions = service.actions?.filter(
+              (action) =>
+                action !== "create" || Boolean(status.baseRef && status.baseRef !== status.branch),
+            );
           } catch (error) {
             snapshot.forge = {
               ...buildForgeSnapshot(forgeAuthStateFromError(error), null, {

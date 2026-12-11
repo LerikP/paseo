@@ -27,6 +27,8 @@ export type ForgeHostProbe = (host: string) => Promise<string | null>;
 
 export interface CreateForgeResolverOptions {
   resolveRemoteUrl?: (cwd: string) => Promise<string | null>;
+  /** Plugin instances belong to their running plugin and must never enter the built-in cache. */
+  getPluginService?: (forge: string) => ForgeService | null;
   createService?: (forge: string) => ForgeService | null;
   matchHost?: (host: string) => string | null;
   probeForge?: ForgeHostProbe;
@@ -153,6 +155,8 @@ export function createForgeResolver(options: CreateForgeResolverOptions = {}): F
     if (!normalized) {
       return null;
     }
+    const plugin = options.getPluginService?.(normalized);
+    if (plugin) return plugin;
     let service = services.get(normalized);
     if (!service) {
       const created = create(normalized);
