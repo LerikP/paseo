@@ -1,3 +1,4 @@
+import { ProjectVcsPicker, type ProjectVcsDraft } from "@/components/project-vcs-picker";
 import { useMemo } from "react";
 import { View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
@@ -87,6 +88,9 @@ export function useExistingTab(input: {
 }
 
 export function ExistingTab({
+  serverId,
+  vcsDraft,
+  onVcsChange,
   view,
   query,
   canBrowse,
@@ -96,6 +100,9 @@ export function ExistingTab({
   onSelectRow,
   onBrowse,
 }: {
+  serverId: string;
+  vcsDraft: ProjectVcsDraft;
+  onVcsChange: (draft: ProjectVcsDraft) => void;
   view: AddProjectTabView;
   query: string;
   canBrowse: boolean;
@@ -138,6 +145,13 @@ export function ExistingTab({
           </Button>
         ) : null}
       </View>
+      <ProjectVcsPicker
+        serverId={serverId}
+        draft={vcsDraft}
+        folder={view.rows[view.activeIndex]?.id ?? query}
+        onChange={onVcsChange}
+        disabled={!editable}
+      />
       <ResultList
         rows={view.rows}
         activeIndex={view.activeIndex}

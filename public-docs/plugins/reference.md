@@ -860,6 +860,10 @@ Each method receives the absolute checkout root as its first argument.
 | `setStaged`                                | Stage the listed checkout-relative paths when `staged` is true. Unstage them when false and preserve the working files.                |
 | `commit`, `pull`, `push`, `discard`        | Apply the requested change. For a commit, honor the supplied message and `addAll` choice.                                              |
 
+When a user selects your provider, Paseo calls `openProject(cwd, projectRoot)` with the opened directory and the canonical project boundary. Return `{ root: projectRoot, forge }` after validating the checkout, or throw an error the user can act on. Providers that only implement `detect` can accept a selection when their detected root matches. Automatic detection still calls `detect(cwd)`.
+
+Status, diffs, and file operations receive the returned project root. Constrain paths to it even when branches and the index belong to a larger working copy. Opening an existing checkout grants no lifecycle ownership. For a Paseo-created working copy, the daemon reopens the project at its returned boundary.
+
 Keep the registration returned by `registerVcsProvider`. When the working copy changes outside Paseo,
 call `registration.changed(root)` to refresh status, history, and open diffs.
 
@@ -876,7 +880,7 @@ can still have a branch and local edits. Paseo checks this state after a failed 
 If the project has its own checkout root inside the copy, use `options.sourceProjectDirectory`
 to select the corresponding directory and return `{ projectRoot }` from `createWorkingCopy`.
 Use an absolute directory inside `options.path` with no symlink components. After creation and
-reconnection, `detect(projectRoot)` must return that same root. Persist it with the assigned path
+reconnection, return that same root from `openProject` for explicitly selected projects or `detect` for automatic detection. Persist it with the assigned path
 and report `{ state, projectRoot }` from `workingCopyState` for connected and disconnected copies.
 Paseo uses this record if the create reply is lost. Inspection, deletion, and reconnection always
 receive the assigned path. Providers that return nothing keep the source project's relative

@@ -3826,6 +3826,13 @@ export const ru: TranslationResources = {
       },
     },
     project: {
+      vcs: {
+        title: "Система контроля версий",
+        provider: "Провайдер",
+        auto: "Авто",
+        root: "Корень проекта",
+        unavailable: "Провайдер недоступен: {{id}}",
+      },
       noEditableTarget: "Этот проект нельзя редактировать на этом хосте.",
       backToProjects: "Вернуться к проектам",
       edit: {

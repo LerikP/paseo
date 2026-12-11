@@ -58,7 +58,12 @@ export async function createProviderWorktree(
         `VCS provider ${providerId} did not create its assigned worktree: ${directory}`,
       );
   }
-  const owner = await verifyCreatedProject(providerId, directory, projectRoot, resolveProvider);
+  const owner = await verifyCreatedProject(
+    providerId,
+    directory,
+    projectRoot,
+    provider.openWorkingCopy ?? resolveProvider,
+  );
   return {
     worktree: {
       worktreePath: directory,
@@ -300,7 +305,11 @@ async function deleteProviderCopy(
     throw new Error(`VCS provider ${vcs.providerId} does not support working copy deletion`);
   const { state } = await inspectRecordedWorkingCopy(workingCopyState, path, vcs.root);
   if (state === "connected")
-    await verifyProviderWorktree(vcs.providerId, vcs.root, resolveProvider);
+    await verifyProviderWorktree(
+      vcs.providerId,
+      vcs.root,
+      owner.openWorkingCopy ?? resolveProvider,
+    );
   if (state !== "missing") {
     await verifyWorkingCopyMutation(workingCopyState, path, "missing", () =>
       deleteWorkingCopy(path),

@@ -150,7 +150,11 @@ export function createWorkspaceRecoveryService(deps: {
             reconnectWorkingCopy(worktreeRoot),
           );
         }
-        await verifyProviderWorktree(vcs.providerId, vcs.root, resolveProvider);
+        await verifyProviderWorktree(
+          vcs.providerId,
+          vcs.root,
+          provider.openWorkingCopy ?? resolveProvider,
+        );
         if (!(await deps.isDirectory(cwd)) || !isPathInsideRoot(vcs.root, await realpath(cwd)))
           throw new Error(`The project directory is unavailable in the working copy: ${cwd}`);
       },

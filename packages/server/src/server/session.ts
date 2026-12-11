@@ -29,6 +29,8 @@ import type {
   UsageReportEntry,
   ProviderUsage,
 } from "@getpaseo/protocol/messages";
+import { validateProjectVcs } from "./workspace-vcs-provider.js";
+import type { ProjectVcsSelection } from "@getpaseo/protocol/messages";
 import { relative } from "node:path";
 import { isAbsolute } from "node:path";
 import { CreationService, type CreatedAgent } from "./creation/index.js";
@@ -604,6 +606,8 @@ export interface SessionOptions {
   workspaceAutoName: WorkspaceAutoName;
   daemonConfigStore: DaemonConfigStore;
   pluginRuntime?: {
+    listVcsProviders?: import("./plugins/runtime.js").PluginRuntime["listVcsProviders"];
+    resolveVcsProvider?: import("./plugins/runtime.js").PluginRuntime["resolveVcsProvider"];
     wait: import("./plugins/lifecycle/index.js").PluginLifecycle["wait"];
     before: import("./plugins/lifecycle/index.js").PluginLifecycle["before"];
     emit: import("./plugins/lifecycle/index.js").PluginLifecycle["emit"];
@@ -3681,6 +3685,10 @@ export class Session {
               },
             });
           });
+      case "project.vcs.get.request":
+        return this.getProjectVcs(msg);
+      case "project.vcs.set.request":
+        return this.setProjectVcs(msg);
       case "read_project_config_request":
         return this.projectConfigSession.handleReadProjectConfigRequest(msg);
       case "write_project_config_request":
@@ -8551,6 +8559,80 @@ export class Session {
     }
   }
 
+  private async getProjectVcs(
+    msg: Extract<SessionInboundMessage, { type: "project.vcs.get.request" }>,
+  ) {
+    try {
+      const project = msg.projectId ? await this.projectRegistry.get(msg.projectId) : null;
+      if (msg.projectId && (!project || project.archivedAt)) throw new Error("Project unavailable");
+      const ids = this.vcsProviders();
+      const names = new Map(
+        (ids.length > 1 ? ((await this.pluginRuntime?.listPlugins()) ?? []) : []).map((plugin) => [
+          plugin.id,
+          plugin.name,
+        ]),
+      );
+      this.emit({
+        type: "project.vcs.get.response",
+        payload: {
+          requestId: msg.requestId,
+          providers: ids.map((id) => ({ id, label: id === "git" ? "Git" : (names.get(id) ?? id) })),
+          selection: project?.vcsSelection ?? null,
+          error: null,
+        },
+      });
+    } catch (error) {
+      this.emit({
+        type: "project.vcs.get.response",
+        payload: {
+          requestId: msg.requestId,
+          providers: [],
+          selection: null,
+          error: getErrorMessage(error),
+        },
+      });
+    }
+  }
+
+  private vcsProviders() {
+    return ["git", ...(this.pluginRuntime?.listVcsProviders?.() ?? [])];
+  }
+
+  private validateProjectSelection(cwd: string, selection: ProjectVcsSelection) {
+    return validateProjectVcs(
+      cwd,
+      { ...selection, projectRoot: expandTilde(selection.projectRoot) },
+      (directory, id, root) =>
+        this.pluginRuntime?.resolveVcsProvider?.(directory, id, root) ?? Promise.resolve(null),
+      this.vcsProviders(),
+    );
+  }
+
+  private async setProjectVcs(
+    msg: Extract<SessionInboundMessage, { type: "project.vcs.set.request" }>,
+  ) {
+    try {
+      const project = await this.projectRegistry.get(msg.projectId);
+      if (!project || project.archivedAt) throw new Error("Project unavailable");
+      const selection =
+        msg.selection && (await this.validateProjectSelection(project.rootPath, msg.selection));
+      const updated = await this.projectRegistry.update(msg.projectId, (current) => {
+        if (current.archivedAt) throw new Error("Project unavailable");
+        return { ...current, vcsSelection: selection, updatedAt: new Date().toISOString() };
+      });
+      if (!updated) throw new Error("Project unavailable");
+      this.emit({
+        type: "project.vcs.set.response",
+        payload: { requestId: msg.requestId, error: null },
+      });
+    } catch (error) {
+      this.emit({
+        type: "project.vcs.set.response",
+        payload: { requestId: msg.requestId, error: getErrorMessage(error) },
+      });
+    }
+  }
+
   private async handleProjectAddRequest(
     request: Extract<SessionInboundMessage, { type: "project.add.request" }>,
   ): Promise<void> {
@@ -8579,7 +8661,12 @@ export class Session {
       for (const project of await this.projectRegistry.list()) {
         projectsBefore.set(project.projectId, project);
       }
-      const project = await this.workspaceProvisioning.findOrCreateProjectForDirectory(cwd);
+      const selection =
+        request.vcsSelection && (await this.validateProjectSelection(cwd, request.vcsSelection));
+      const project = await this.workspaceProvisioning.findOrCreateProjectForDirectory(
+        cwd,
+        selection,
+      );
       this.sessionLogger.info(
         {
           requestedCwd,

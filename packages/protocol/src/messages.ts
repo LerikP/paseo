@@ -3288,8 +3288,39 @@ export const OpenProjectRequestSchema = z.object({
 // Smallest shorthand repo path is "a/b": owner, slash, repository.
 const MIN_REPOSITORY_PATH_LENGTH = 3;
 
+export const ProjectVcsSelectionSchema = z.object({
+  providerId: z.string().min(1),
+  projectRoot: z.string().min(1),
+});
+export type ProjectVcsSelection = z.infer<typeof ProjectVcsSelectionSchema>;
+
+export const ProjectVcsGetRequestSchema = z.object({
+  type: z.literal("project.vcs.get.request"),
+  projectId: z.string().optional(),
+  requestId: z.string(),
+});
+export const ProjectVcsGetResponseSchema = z.object({
+  type: z.literal("project.vcs.get.response"),
+  payload: z.object({
+    requestId: z.string(),
+    providers: z.array(z.object({ id: z.string(), label: z.string() })),
+    selection: ProjectVcsSelectionSchema.nullable(),
+    error: z.string().nullable(),
+  }),
+});
+export const ProjectVcsSetRequestSchema = z.object({
+  type: z.literal("project.vcs.set.request"),
+  projectId: z.string(),
+  selection: ProjectVcsSelectionSchema.nullable(),
+  requestId: z.string(),
+});
+export const ProjectVcsSetResponseSchema = z.object({
+  type: z.literal("project.vcs.set.response"),
+  payload: z.object({ requestId: z.string(), error: z.string().nullable() }),
+});
 export const ProjectAddRequestSchema = z.object({
   type: z.literal("project.add.request"),
+  vcsSelection: ProjectVcsSelectionSchema.optional(),
   cwd: z.string(),
   requestId: z.string(),
 });
@@ -3999,6 +4030,8 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   ArchiveAgentRequestMessageSchema,
   CloseItemsRequestMessageSchema,
   UpdateAgentRequestMessageSchema,
+  ProjectVcsGetRequestSchema,
+  ProjectVcsSetRequestSchema,
   ProjectRenameRequestSchema,
   ProjectIconSetRequestSchema,
   ProjectRemoveRequestSchema,
@@ -4556,6 +4589,7 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(projectRemove): added in v0.1.97, drop the gate when floor >= v0.1.97.
         projectRemove: z.boolean().optional(),
         // COMPAT(projectAdd): added in v0.1.97, drop the gate when floor >= v0.1.97.
+        projectVcsSelection: z.boolean().optional(),
         projectAdd: z.boolean().optional(),
         // COMPAT(worktreeRestore): added in v0.1.97, drop the gate when floor >= v0.1.97
         worktreeRestore: z.boolean().optional(),
@@ -4832,6 +4866,8 @@ export const ArtifactMessageSchema = z.object({
 });
 
 export const WorkspaceVcsCheckoutSchema = z.object({
+  /** Explicit project boundary to pass back to the provider when reopening a checkout. */
+  projectRoot: z.string().optional(),
   providerId: z.string().min(1),
   capabilities: z.array(z.string()).optional(),
   root: z.string().min(1),
@@ -8633,6 +8669,8 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AgentDetachResponseMessageSchema,
   AgentRewindResponseMessageSchema,
   UpdateAgentResponseMessageSchema,
+  ProjectVcsGetResponseSchema,
+  ProjectVcsSetResponseSchema,
   ProjectRenameResponseSchema,
   ProjectIconSetResponseSchema,
   ProjectRemoveResponseSchema,

@@ -1,3 +1,4 @@
+import type { ProjectVcsDraft } from "@/components/project-vcs-picker";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
@@ -138,7 +139,18 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
     remembered: rememberedLocation,
     projectPaths: recommendedPaths,
   });
-  const actions = useAddProjectActions({ hostId: state.hostId, setState, onClose });
+  const changeVcs = useCallback(
+    (draft: ProjectVcsDraft) =>
+      setState((current) => ({ ...current, existing: { ...current.existing, ...draft } })),
+    [],
+  );
+  const actions = useAddProjectActions({
+    providerId: state.existing.providerId,
+    projectRoot: state.existing.projectRoot,
+    hostId: state.hostId,
+    setState,
+    onClose,
+  });
 
   // An offline host keeps its drafts, but nothing submits until it is back or the user picks
   // another host. Gated here, once, so the footer, Enter and the native Go key all agree.
@@ -271,6 +283,9 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
   } else if (state.tab === "existing") {
     body = (
       <ExistingTab
+        serverId={host.serverId}
+        vcsDraft={state.existing}
+        onVcsChange={changeVcs}
         view={existing}
         query={state.existing.query}
         canBrowse={host.canBrowse && !offline}

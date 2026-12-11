@@ -998,6 +998,19 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     return service ? { forge, service } : null;
   }
 
+  onProjectVcsChanged(directory: string): void {
+    for (const cwd of new Set([
+      ...this.workspaceTargets.keys(),
+      ...this.retainedSnapshots.keys(),
+    ])) {
+      if (!isPathInsideRoot(directory, cwd)) continue;
+      this.invalidateCheckoutDiffCache(cwd, "uncommitted");
+      this.invalidateCheckoutDiffCache(cwd, "base");
+      this.invalidateCheckoutDiffCache(cwd, "all");
+      this.onWorkspaceStateMayHaveChanged(cwd);
+    }
+  }
+
   onForgeRegistrationChanged(id: string): void {
     for (const [cwd, retained] of this.retainedSnapshots) {
       if (retained.snapshot.vcs?.forge === id) this.retainedSnapshots.delete(cwd);

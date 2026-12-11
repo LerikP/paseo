@@ -116,7 +116,7 @@ export const VcsInvocationSchema = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("switchBranch"), branch: z.string() }),
   z.object({ operation: z.literal("renameBranch"), branch: z.string() }),
   z.object({ operation: z.literal("commitFile"), revision: z.string(), path: z.string() }),
-  z.object({ operation: z.literal("detect") }),
+  z.object({ operation: z.literal("detect"), projectRoot: z.string().optional() }),
   z.object({ operation: z.literal("status") }),
   z.object({ operation: z.literal("history") }),
   z.object({

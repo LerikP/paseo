@@ -1,3 +1,4 @@
+import type { ProjectVcsSelection } from "@getpaseo/protocol/messages";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useCallback } from "react";
 import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
@@ -11,7 +12,7 @@ import {
 
 export function useOpenProject(
   serverId: string | null,
-): (path: string) => Promise<OpenProjectResult> {
+): (path: string, vcsSelection?: ProjectVcsSelection) => Promise<OpenProjectResult> {
   const normalizedServerId = serverId?.trim() ?? "";
   const client = useHostRuntimeClient(normalizedServerId);
   const isConnected = useHostRuntimeIsConnected(normalizedServerId);
@@ -33,10 +34,11 @@ export function useOpenProject(
   const setHasHydratedWorkspaces = useSessionStore((state) => state.setHasHydratedWorkspaces);
 
   return useCallback(
-    async (path: string) => {
+    async (path: string, vcsSelection?: ProjectVcsSelection) => {
       const result = await openProjectDirectly({
         serverId: normalizedServerId,
         projectPath: path,
+        vcsSelection,
         isConnected,
         canAddProject,
         client,

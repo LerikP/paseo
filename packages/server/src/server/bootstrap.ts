@@ -1031,6 +1031,7 @@ async function assemblePaseoDaemon({
   const workspaceVcs = await createWorkspaceVcsResolver(
     workspaceRegistry,
     pluginRuntime.resolveVcsProvider,
+    projectRegistry,
   );
   const workspaceGitService = new WorkspaceGitServiceImpl({
     logger,
@@ -1042,6 +1043,9 @@ async function assemblePaseoDaemon({
       forgeResolver,
     },
   });
+  workspaceVcs.onSelectionChanged((directory) =>
+    workspaceGitService.onProjectVcsChanged(directory),
+  );
   const unsubscribeForgeRegistrations = pluginRuntime.subscribe((id) =>
     workspaceGitService.onForgeRegistrationChanged(id),
   );

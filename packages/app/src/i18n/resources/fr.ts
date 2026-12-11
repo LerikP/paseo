@@ -3843,6 +3843,13 @@ export const fr: TranslationResources = {
       },
     },
     project: {
+      vcs: {
+        title: "Gestion de versions",
+        provider: "Fournisseur",
+        auto: "Automatique",
+        root: "Racine du projet",
+        unavailable: "Fournisseur indisponible : {{id}}",
+      },
       noEditableTarget: "Ce projet n’est pas modifiable sur cet hôte.",
       backToProjects: "Retour aux projets",
       edit: {

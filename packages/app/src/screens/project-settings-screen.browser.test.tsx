@@ -1,3 +1,5 @@
+import { ActionRegistryProvider } from "@/actions";
+import { createCoreRegistries } from "@/core-actions";
 import React, { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -62,6 +64,14 @@ function createFakeClient(options?: {
     options?.removeProjectImpl ?? (async () => ({ removedWorkspaceIds: [] })),
   );
   const client = {
+    getProjectVcs: vi.fn(async () => ({
+      providers: [{ id: "sample", label: "Sample VCS" }],
+      selection: { providerId: "sample", projectRoot: REPO_ROOT },
+      error: null,
+    })),
+    setProjectVcs: vi.fn(async () => {
+      throw new Error("Choose a supported project root");
+    }),
     isConnected: true,
     getLastServerInfoMessage: () => null,
     supportsBackgroundWorkspaces: () => false,
@@ -110,6 +120,7 @@ function seedProjectSession(input: {
       hostname: "localhost",
       version: "0.20.3",
       features: {
+        projectVcsSelection: true,
         projectRemove: input.projectRemoveSupported ?? true,
       },
     });
@@ -136,16 +147,19 @@ function ViewportProviders({ children }: { children: ReactNode }) {
 }
 
 function Providers({ queryClient, children }: { queryClient: QueryClient; children: ReactNode }) {
+  const [core] = React.useState(createCoreRegistries);
   return (
-    <NavigationContext.Provider value={TEST_NAVIGATION}>
-      <QueryClientProvider client={queryClient}>
-        <I18nextProvider i18n={i18n}>
-          <ToastProvider>
-            <ViewportProviders>{children}</ViewportProviders>
-          </ToastProvider>
-        </I18nextProvider>
-      </QueryClientProvider>
-    </NavigationContext.Provider>
+    <ActionRegistryProvider actions={core.actions} scopes={core.scopes}>
+      <NavigationContext.Provider value={TEST_NAVIGATION}>
+        <QueryClientProvider client={queryClient}>
+          <I18nextProvider i18n={i18n}>
+            <ToastProvider>
+              <ViewportProviders>{children}</ViewportProviders>
+            </ToastProvider>
+          </I18nextProvider>
+        </QueryClientProvider>
+      </NavigationContext.Provider>
+    </ActionRegistryProvider>
   );
 }
 
@@ -202,6 +216,7 @@ async function mountProjectSettings(options?: {
     .not.toBeNull();
   return {
     container,
+    client,
     removeProject,
     onBackToProjects,
     unmount: () => {
@@ -368,4 +383,22 @@ describe("ProjectSettingsScreen remove project", () => {
 
     expect(onBackToProjects).not.toHaveBeenCalled();
   });
+});
+
+it("loads the selected VCS and reports a rejected project root without clearing the draft", async () => {
+  const { client, container } = await mountProjectSettings();
+  await expect
+    .poll(() => container.querySelector('[data-testid="project-vcs-root"]'))
+    .not.toBeNull();
+  const root = page.getByTestId("project-vcs-root");
+  await root.fill("/unsupported");
+  await page.getByTestId("project-vcs-save").click();
+  await expect.poll(() => container.textContent).toContain("Choose a supported project root");
+  expect(client.setProjectVcs).toHaveBeenCalledWith(PROJECT_ID, {
+    providerId: "sample",
+    projectRoot: "/unsupported",
+  });
+  expect(
+    (container.querySelector('[data-testid="project-vcs-root"]') as HTMLInputElement).value,
+  ).toBe("/unsupported");
 });

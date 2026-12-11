@@ -626,6 +626,10 @@ Paseo 使用插件 ID 标识提供程序。`detect(cwd)` 应返回包含工作�
 | `setStaged`                                | `staged` 为 true 时暂存指定的相对路径，为 false 时取消暂存。两种操作均保留工作文件的内容。               |
 | `commit`、`pull`、`push`、`discard`        | 执行相应操作。提交时使用传入的提交信息和 `addAll` 选项。                                                 |
 
+用户指定提供程序时，Paseo 会调用 `openProject(cwd, projectRoot)`，分别传入打开的目录和规范化后的项目根目录。验证检出目录后返回 `{ root: projectRoot, forge }`，或抛出能指导用户修正配置的错误。仅实现 `detect` 的提供程序也可使用，但检测结果必须与所选根目录一致。自动模式仍调用 `detect(cwd)`。
+
+状态、差异和文件操作都以返回的项目根目录为边界。多个项目可能共用分支和暂存区。打开已有工作副本不会授予删除权限。对于 Paseo 创建的工作副本，守护进程使用提供程序返回的新项目根目录重新打开项目。
+
 保存 `registerVcsProvider` 返回的注册对象。在 Paseo 外部更改工作副本后，调用
 `registration.changed(root)` 刷新状态、提交历史和已打开的差异视图。
 
@@ -641,7 +645,7 @@ Paseo 使用插件 ID 标识提供程序。`detect(cwd)` 应返回包含工作�
 
 如果项目在副本中有独立的检出根目录，请根据 `options.sourceProjectDirectory` 选择对应的目录，
 并从 `createWorkingCopy` 返回 `{ projectRoot }`。使用 `options.path` 内不含符号链接的绝对目录。
-创建或重新连接后，`detect(projectRoot)` 必须返回该根目录。将它与分配的路径一起持久保存。
+创建或重新连接后，显式选择的项目由 `openProject` 返回该根目录，自动检测使用 `detect`。将它与分配的路径一起持久保存。
 副本已连接或已断开时，从 `workingCopyState` 返回 `{ state, projectRoot }`，
 以便 Paseo 在创建响应丢失后恢复项目。检查、删除和重新连接始终使用分配的副本路径。
 未返回结果的提供程序仍沿用源项目的相对目录。

@@ -47,6 +47,7 @@ const BUILTIN_PROVIDER_ID_SET: ReadonlySet<string> = new Set(BUILTIN_PROVIDER_ID
 
 interface PluginRuntimePort {
   getForgeService?: PluginRuntime["getForgeService"];
+  listVcsProviders?: PluginRuntime["listVcsProviders"];
   resolveVcsProvider?: PluginRuntime["resolveVcsProvider"];
   sessionAttachments?: PluginRuntime["sessionAttachments"];
   isToolPluginAvailable?: PluginRuntime["isToolPluginAvailable"];
@@ -253,10 +254,13 @@ export class PluginService {
   readonly getForgeService: PluginRuntime["getForgeService"] = (id) =>
     this.runtime.getForgeService?.(id) ?? null;
 
+  readonly listVcsProviders = () => this.runtime.listVcsProviders?.() ?? [];
+
   readonly resolveVcsProvider: PluginRuntime["resolveVcsProvider"] = async (
     cwd,
     preferredPluginId,
-  ) => (await this.runtime.resolveVcsProvider?.(cwd, preferredPluginId)) ?? null;
+    projectRoot,
+  ) => (await this.runtime.resolveVcsProvider?.(cwd, preferredPluginId, projectRoot)) ?? null;
 
   readonly before: PluginLifecycle["before"] = async (name, request) => {
     await this.waitForRequiredPluginsReady();

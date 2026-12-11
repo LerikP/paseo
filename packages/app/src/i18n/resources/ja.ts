@@ -3794,6 +3794,13 @@ export const ja: TranslationResources = {
       },
     },
     project: {
+      vcs: {
+        title: "バージョン管理",
+        provider: "プロバイダー",
+        auto: "自動",
+        root: "プロジェクトルート",
+        unavailable: "利用できないプロバイダー: {{id}}",
+      },
       noEditableTarget: "このホストではこのプロジェクトを編集できません。",
       backToProjects: "プロジェクトに戻る",
       edit: {

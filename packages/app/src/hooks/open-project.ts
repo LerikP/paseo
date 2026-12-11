@@ -2,6 +2,7 @@ import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type {
   ProjectGithubCloneProtocol,
   ProjectAddResponse,
+  ProjectVcsSelection,
   WorkspaceProjectDescriptorPayload,
 } from "@getpaseo/protocol/messages";
 import { normalizeProjectDescriptor, type ProjectDescriptor } from "@/stores/session-store";
@@ -39,6 +40,7 @@ export function getOpenProjectFailureReason(
 }
 
 export interface OpenProjectDirectlyInput {
+  vcsSelection?: ProjectVcsSelection;
   serverId: string;
   projectPath: string;
   isConnected: boolean;
@@ -94,7 +96,9 @@ export async function openProjectDirectly(
     };
   }
 
-  const payload = await input.client.addProject(trimmedPath);
+  const payload = input.vcsSelection
+    ? await input.client.addProject(trimmedPath, undefined, input.vcsSelection)
+    : await input.client.addProject(trimmedPath);
   if (payload.error || !payload.project) {
     return {
       ok: false,

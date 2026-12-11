@@ -3922,6 +3922,13 @@ export const en = {
       },
     },
     project: {
+      vcs: {
+        title: "Version control",
+        provider: "Provider",
+        auto: "Auto",
+        root: "Project root",
+        unavailable: "Provider unavailable: {{id}}",
+      },
       noEditableTarget: "This project isn't editable on this host.",
       backToProjects: "Back to projects",
       edit: {

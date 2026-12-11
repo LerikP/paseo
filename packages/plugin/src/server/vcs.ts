@@ -67,6 +67,8 @@ export interface VcsProviderRegistration {
   /** Reattach the existing copy in place, preserving its branch and files. */
   reconnectWorkingCopy?(root: string, path: string): void | Promise<void>;
   /** Return null for directories outside this provider's working copies. */
+  /** Validate a user-selected project boundary. Return the canonical project root used for operations. */
+  openProject?(cwd: string, projectRoot: string): VcsCheckout | null | Promise<VcsCheckout | null>;
   detect(cwd: string): VcsCheckout | null | Promise<VcsCheckout | null>;
   status?(root: string): WorkspaceVcsStatus | Promise<WorkspaceVcsStatus>;
   discard?(root: string, paths: string[]): void | Promise<void>;

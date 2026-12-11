@@ -39,11 +39,13 @@ type SubmissionOutcome =
  * state and, on success, closes the flow and opens a new workspace for the project.
  */
 export function useAddProjectActions(input: {
+  providerId?: string;
+  projectRoot?: string;
   hostId: string | null;
   setState: Dispatch<SetStateAction<AddProjectFlowState>>;
   onClose: () => void;
 }): AddProjectActions {
-  const { hostId, setState, onClose } = input;
+  const { hostId, setState, onClose, providerId, projectRoot } = input;
   const client = useHostRuntimeClient(hostId ?? "");
   const openProject = useOpenProject(hostId);
   const cloneGithubProject = useCloneGithubProject(hostId);
@@ -101,7 +103,10 @@ export function useAddProjectActions(input: {
       void run(
         hostId,
         async () => {
-          const result = await openProject(path);
+          const result = await openProject(
+            path,
+            providerId ? { providerId, projectRoot: projectRoot?.trim() || path } : undefined,
+          );
           if (result.ok) return { ok: true, project: result.project };
           if (getOpenProjectFailureReason(result) === "directory_not_found") {
             return { ok: false, error: "Folder not found" };
@@ -111,7 +116,7 @@ export function useAddProjectActions(input: {
         "Unable to add project",
       );
     },
-    [hostId, openProject, run],
+    [hostId, openProject, run, providerId, projectRoot],
   );
 
   // The desktop folder dialog is modal to the window, so nothing else can start while it is open.

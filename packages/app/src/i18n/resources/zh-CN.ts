@@ -3714,6 +3714,13 @@ export const zhCN: TranslationResources = {
       },
     },
     project: {
+      vcs: {
+        title: "版本控制",
+        provider: "提供方",
+        auto: "自动",
+        root: "项目根目录",
+        unavailable: "提供方不可用：{{id}}",
+      },
       noEditableTarget: "此项目无法在这个 Host 上编辑。",
       backToProjects: "返回 Projects",
       edit: {

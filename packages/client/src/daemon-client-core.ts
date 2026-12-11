@@ -117,6 +117,7 @@ import type {
   ProjectIconResponse,
   ProjectIconGetResponse,
   ProjectAddResponse,
+  ProjectVcsSelection,
   ProjectCreateDirectoryResponse,
   OpenProjectResponseMessage,
   WorkspaceGithubSearchRepositoriesResponse,
@@ -3597,12 +3598,29 @@ export class DaemonClientCore {
     });
   }
 
-  async addProject(cwd: string, requestId?: string): Promise<ProjectAddPayload> {
+  async getProjectVcs(projectId?: string) {
+    return this.sendNamespacedCorrelatedSessionRequest<"project.vcs.get.response">({
+      message: { type: "project.vcs.get.request", projectId },
+    });
+  }
+  async setProjectVcs(projectId: string, selection: ProjectVcsSelection | null) {
+    const result = await this.sendNamespacedCorrelatedSessionRequest<"project.vcs.set.response">({
+      message: { type: "project.vcs.set.request", projectId, selection },
+    });
+    if (result.error) throw new Error(result.error);
+  }
+
+  async addProject(
+    cwd: string,
+    requestId?: string,
+    vcsSelection?: ProjectVcsSelection,
+  ): Promise<ProjectAddPayload> {
     return this.sendCorrelatedSessionRequest({
       requestId,
       message: {
         type: "project.add.request",
         cwd,
+        ...(vcsSelection && { vcsSelection }),
       },
       responseType: "project.add.response",
     });

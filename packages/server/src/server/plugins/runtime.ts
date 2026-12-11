@@ -973,9 +973,17 @@ export class PluginRuntime {
     });
   }
 
+  listVcsProviders(): string[] {
+    return [...this.plugins.values()]
+      .filter((plugin) => plugin.hasVcsProvider)
+      .map((plugin) => plugin.id)
+      .sort();
+  }
+
   async resolveVcsProvider(
     cwd: string,
     preferredPluginId?: string,
+    projectRoot?: string,
   ): Promise<WorkspaceVcsProvider | null> {
     const providers = [...this.plugins.values()]
       .filter(
@@ -983,12 +991,14 @@ export class PluginRuntime {
           plugin.hasVcsProvider && (!preferredPluginId || plugin.id === preferredPluginId),
       )
       .sort((left, right) => left.id.localeCompare(right.id));
+    if (preferredPluginId && projectRoot && providers.length === 0)
+      throw new Error(`VCS provider is unavailable: ${preferredPluginId}`);
     for (const plugin of providers) {
       const detect = async (loaded: LoadedPlugin) => {
         const result = vcsCheckoutSchema.parse(
           await this.request(loaded, {
             type: "vcs.invoke",
-            request: { operation: "detect" },
+            request: { operation: "detect", projectRoot },
             requestId: randomUUID(),
             cwd,
           }),
@@ -1048,8 +1058,12 @@ export class PluginRuntime {
               await invoke({ operation: "reconnectWorkingCopy", path: target });
             }
           : undefined,
+        openWorkingCopy: projectRoot
+          ? (root) => this.resolveVcsProvider(root, plugin.id, root)
+          : undefined,
         checkout: {
           ...checkout,
+          ...(projectRoot && { projectRoot }),
           providerId: plugin.id,
           capabilities:
             supports("createWorkingCopy") ||

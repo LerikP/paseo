@@ -442,12 +442,20 @@ test("manages a provider working copy from the selected project", async () => {
 }, 60_000);
 
 test("opens the provider project root and retains the backing copy across restarts", async () => {
-  const { temp, source, plugin, options } = await nestedWorkingCopyFixture();
+  const { temp, source, plugin, options } = await nestedWorkingCopyFixture(true);
   let daemon = await createTestPaseoDaemon(options);
   let client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws` });
   try {
     await client.connect();
     expect((await client.installDirectoryPlugin(plugin)).status).toBe("running");
+    expect(
+      (
+        await client.addProject(source, undefined, {
+          providerId: "nested-copy",
+          projectRoot: source,
+        })
+      ).error,
+    ).toBeNull();
     for (const branch of ["returned", "lost"]) {
       const created = await client.createWorkspace({
         source: {
@@ -896,7 +904,7 @@ test("uses a plugin forge from a separate non-Git VCS checkout", async () => {
   }
 }, 60_000);
 
-async function nestedWorkingCopyFixture() {
+async function nestedWorkingCopyFixture(explicitOnly = false) {
   const temp = await realpath(await mkdtemp(path.join(tmpdir(), "paseo-provider-project-")));
   const source = path.join(temp, "source");
   const plugin = path.join(temp, "plugin");
@@ -920,9 +928,12 @@ async function nestedWorkingCopyFixture() {
       const marker = copy => path.join(copy, "branch");
       server.registerVcsProvider({
         detect(cwd) {
-          if (cwd === source || cwd === path.join(source, "selected")) return { root: source };
+          return ${explicitOnly} ? null : this.openProject(cwd, cwd === path.join(source,"selected") ? source : cwd);
+        },
+        openProject(cwd, projectRoot) {
+          if ((cwd === source || cwd === path.join(source, "selected")) && projectRoot === source) return { root: source };
           const copy = path.dirname(path.dirname(cwd));
-          if (cwd === project(copy) && existsSync(marker(copy)) && !existsSync(path.join(copy, "offline")))
+          if (projectRoot === cwd && cwd === project(copy) && existsSync(marker(copy)) && !existsSync(path.join(copy, "offline")))
             return { root: cwd };
           return null;
         },
@@ -2578,3 +2589,126 @@ export default function contribute(server) {
     await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }, 60_000);
+
+test("keeps explicitly selected project boundaries and provider identity across daemon restarts", async () => {
+  const temp = await realpath(await mkdtemp(path.join(tmpdir(), "paseo-vcs-selection-")));
+  const plugin = path.join(temp, "plugin"),
+    repo = path.join(temp, "repo"),
+    home = path.join(temp, "home");
+  const a = path.join(repo, "first"),
+    b = path.join(repo, "second"),
+    sub = path.join(a, "src");
+  await Promise.all([plugin, b, sub].map((dir) => mkdir(dir, { recursive: true })));
+  git(repo, ["init", "--quiet"]);
+  await writeFile(
+    path.join(plugin, "paseo-plugin.json"),
+    JSON.stringify({ id: "scoped-vcs", name: "Scoped VCS", requirements: { paseo: ">=0.20.3" } }),
+  );
+  await writeFile(
+    path.join(plugin, "index.server.ts"),
+    `
+    import path from "node:path";
+    export default function contribute(server) {
+      server.registerForge({
+        getCurrentPullRequest({cwd,head}) {
+          if(path.basename(cwd)!==head) throw new Error("Forge received the wrong project");
+          return {number:8,title:"Scoped review",url:"https://example.test/review/8",state:"open",baseRefName:"main",headRefName:head};
+        },
+      });
+      server.registerVcsProvider({
+        detect() { return null },
+        openProject(cwd,projectRoot) {
+          if (!["first","second"].includes(path.basename(projectRoot))) throw new Error("Choose a supported project inside the checkout");
+          return {root:projectRoot,forge:"scoped-vcs"};
+        },
+        status(root) {return {branch:path.basename(root),dirty:false}},
+        discard(fileRoot,paths) {
+          if(path.basename(fileRoot)!=="first" || paths.some(item=>item!=="tracked.txt")) throw new Error("Wrong scoped file");
+        },
+      });
+      return () => {};
+    }
+  `,
+  );
+  async function connect(restart = false) {
+    const daemon = await createTestPaseoDaemon({
+      paseoHomeRoot: home,
+      cleanup: false,
+      pluginsEnabled: true,
+      ...(restart && {
+        plugins: { "scoped-vcs": { source: "directory" as const, path: plugin, enabled: true } },
+      }),
+    });
+    const client = new DaemonClient({ url: `ws://127.0.0.1:${daemon.port}/ws` });
+    await client.connect();
+    return { daemon, client };
+  }
+  let { daemon, client } = await connect();
+  try {
+    expect((await client.installDirectoryPlugin(plugin)).status).toBe("running");
+    const selection = { providerId: "scoped-vcs", projectRoot: a };
+    const options = await client.getProjectVcs();
+    expect(options.providers).toEqual(
+      expect.arrayContaining([
+        { id: "git", label: "Git" },
+        { id: "scoped-vcs", label: "Scoped VCS" },
+      ]),
+    );
+    const first = await client.addProject(a, undefined, selection);
+    expect(first.error).toBeNull();
+    const id = first.project!.projectId;
+    const second = await client.addProject(b);
+    expect(second.error).toBeNull();
+    expect((await client.getProjectVcs(second.project!.projectId)).selection).toBeNull();
+    await client.setProjectVcs(second.project!.projectId, { ...selection, projectRoot: b });
+    await expect(client.setProjectVcs(id, { ...selection, projectRoot: repo })).rejects.toThrow(
+      "supported project",
+    );
+    await expect(client.setProjectVcs(id, { ...selection, projectRoot: b })).rejects.toThrow(
+      "containing",
+    );
+    expect((await client.getProjectVcs(id)).selection).toEqual(selection);
+    await client.close();
+    await daemon.close();
+    ({ daemon, client } = await connect(true));
+    expect((await client.getProjectVcs(id)).selection).toEqual(selection);
+    expect(await client.getCheckoutStatus(sub)).toMatchObject({
+      vcs: { root: a, providerId: "scoped-vcs", forge: "scoped-vcs", status: { branch: "first" } },
+    });
+    expect(await client.getCheckoutStatus(b)).toMatchObject({
+      vcs: { root: b, status: { branch: "second" } },
+    });
+    expect(await client.checkoutDiscardChanges(sub, { paths: ["tracked.txt"] })).toMatchObject({
+      success: true,
+    });
+    expect(
+      await client.checkoutDiscardChanges(sub, { paths: ["../second/tracked.txt"] }),
+    ).toMatchObject({
+      success: false,
+      error: { message: expect.stringContaining("checkout-relative") },
+    });
+    expect(await client.checkoutPrStatus(sub)).toMatchObject({
+      forge: "scoped-vcs",
+      status: { title: "Scoped review" },
+    });
+    const existing = await client.createWorkspace({ source: { kind: "directory", path: b } });
+    expect(existing.error).toBeNull();
+    await client.archiveWorkspace(existing.workspace!.id, undefined, { deleteWorkingCopy: true });
+    expect((await stat(b)).isDirectory()).toBe(true);
+    await client.disablePlugin("scoped-vcs");
+    expect((await client.getCheckoutStatus(sub)).error).toMatchObject({
+      message: expect.stringContaining("scoped-vcs"),
+    });
+    await client.setProjectVcs(id, { providerId: "git", projectRoot: a });
+    expect(await client.getCheckoutStatus(sub)).toMatchObject({ isGit: true });
+    await client.setProjectVcs(id, null);
+    expect((await client.getProjectVcs(id)).selection).toBeNull();
+    expect((await client.getProjectVcs(second.project!.projectId)).selection).toMatchObject({
+      projectRoot: b,
+    });
+  } finally {
+    await client.close();
+    await daemon.close();
+    await rm(temp, { recursive: true, force: true });
+  }
+}, 60000);

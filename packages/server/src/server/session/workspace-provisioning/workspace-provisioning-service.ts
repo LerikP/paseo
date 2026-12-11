@@ -3,7 +3,8 @@ import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import type { PluginLifecycle } from "../../plugins/lifecycle/index.js";
 import { describeHookWorkspace } from "../../plugins/lifecycle/index.js";
 import { basename, resolve } from "node:path";
-import type { ProjectCheckoutLitePayload } from "@getpaseo/protocol/messages";
+import { getCheckoutIdentity } from "../../../utils/checkout-git.js";
+import type { ProjectVcsSelection, ProjectCheckoutLitePayload } from "@getpaseo/protocol/messages";
 import type { Logger } from "pino";
 import {
   generateWorkspaceId,
@@ -89,7 +90,10 @@ export interface WorkspaceProvisioningService {
   createWorkspaceForWorktree(
     input: CreateWorktreeWorkspaceInput,
   ): Promise<PersistedWorkspaceRecord>;
-  findOrCreateProjectForDirectory(cwd: string): Promise<PersistedProjectRecord>;
+  findOrCreateProjectForDirectory(
+    cwd: string,
+    vcsSelection?: ProjectVcsSelection,
+  ): Promise<PersistedProjectRecord>;
   ensureWorkspaceRecordUnarchived(
     workspace: PersistedWorkspaceRecord,
     archivedAt?: string | null,
@@ -216,12 +220,18 @@ export function createWorkspaceProvisioningService(deps: {
     }
   }
 
-  async function findOrCreateProjectForDirectory(cwd: string): Promise<PersistedProjectRecord> {
+  async function findOrCreateProjectForDirectory(
+    cwd: string,
+    vcsSelection?: ProjectVcsSelection,
+  ): Promise<PersistedProjectRecord> {
     const rootPath = resolve(cwd);
-    const checkout = await workspaceGitService.getCheckout(rootPath);
+    const checkout = vcsSelection
+      ? await selectedCheckoutIdentity(rootPath, vcsSelection.providerId)
+      : await workspaceGitService.getCheckout(rootPath);
     const timestamp = new Date().toISOString();
     return projectRegistry.getOrCreateActiveByRoot({
       rootPath,
+      vcsSelection,
       kind: checkout.isGit ? "git" : "non_git",
       displayName: basename(rootPath) || rootPath,
       projectKey: deriveProjectKey({
@@ -674,4 +684,10 @@ export function createWorkspaceProvisioningService(deps: {
     findOrCreateProjectForDirectory,
     ensureWorkspaceRecordUnarchived,
   };
+}
+
+async function selectedCheckoutIdentity(cwd: string, providerId: string) {
+  const identity = providerId === "git" ? await getCheckoutIdentity(cwd) : null;
+  if (identity?.isGit) return { ...identity, worktreeRoot: identity.repoRoot };
+  return { isGit: false, remoteUrl: null, worktreeRoot: null, mainRepoRoot: null };
 }

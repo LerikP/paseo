@@ -3845,6 +3845,13 @@ export const ko: TranslationResources = {
       },
     },
     project: {
+      vcs: {
+        title: "버전 관리",
+        provider: "공급자",
+        auto: "자동",
+        root: "프로젝트 루트",
+        unavailable: "사용할 수 없는 공급자: {{id}}",
+      },
       noEditableTarget: "이 호스트에서는 이 프로젝트를 편집할 수 없습니다.",
       backToProjects: "프로젝트로 돌아가기",
       edit: {

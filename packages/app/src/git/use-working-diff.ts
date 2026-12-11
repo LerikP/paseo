@@ -58,6 +58,7 @@ export function useWorkingDiff({
     error: statusError,
   } = useCheckoutStatusQuery({ serverId, cwd });
   const isGit = status?.isGit === true;
+  const vcs = !status?.isGit ? status?.vcs : undefined;
   const supportsDiff = supportsCheckoutOperation(status, "diff");
   const notGit = status !== null && !supportsDiff && !status.error;
   const statusErrorMessage =
@@ -90,7 +91,7 @@ export function useWorkingDiff({
     baseRef,
     ignoreWhitespace,
     enabled: enabled && supportsDiff,
-    queryScope,
+    queryScope: vcs ? JSON.stringify([queryScope, vcs.providerId, vcs.root]) : queryScope,
   });
   const treeFiles = useMemo(() => (entries ? diffEntryHeaders(entries) : files), [entries, files]);
   const reviewDraftKey = useMemo(

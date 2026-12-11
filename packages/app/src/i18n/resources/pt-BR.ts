@@ -3815,6 +3815,13 @@ export const ptBR: TranslationResources = {
       },
     },
     project: {
+      vcs: {
+        title: "Controle de versão",
+        provider: "Provedor",
+        auto: "Automático",
+        root: "Raiz do projeto",
+        unavailable: "Provedor indisponível: {{id}}",
+      },
       noEditableTarget: "Este projeto não pode ser editado neste host.",
       backToProjects: "Voltar para projetos",
       edit: {

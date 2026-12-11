@@ -1,3 +1,4 @@
+import { ProjectVcsSettings } from "@/components/project-vcs-picker";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
@@ -372,6 +373,12 @@ function ProjectSettingsBody({
         snapshot={editSnapshot}
       />
 
+      <ProjectVcsSettings
+        key={selectedHost.projectId + selectedHost.serverId}
+        serverId={selectedHost.serverId}
+        projectId={selectedHost.projectId}
+        folder={selectedHost.repoRoot}
+      />
       {renderContent({
         readQuery,
         loadedConfig,

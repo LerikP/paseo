@@ -3834,6 +3834,13 @@ export const es: TranslationResources = {
       },
     },
     project: {
+      vcs: {
+        title: "Control de versiones",
+        provider: "Proveedor",
+        auto: "Automático",
+        root: "Raíz del proyecto",
+        unavailable: "Proveedor no disponible: {{id}}",
+      },
       noEditableTarget: "Este proyecto no se puede editar en este host.",
       backToProjects: "Volver a proyectos",
       edit: {

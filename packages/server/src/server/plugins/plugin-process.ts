@@ -1176,7 +1176,7 @@ export function createPluginWorker(options: {
       case "diff":
         return method("diff").call(provider, cwd, request.comparison);
       case "detect": {
-        return detectVcsCheckout(provider, cwd);
+        return detectVcsCheckout(provider, cwd, request.projectRoot);
       }
       case "status":
         return (await vcsProvider.status?.(cwd)) ?? null;
@@ -1546,8 +1546,15 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   });
 }
 
-async function detectVcsCheckout(provider: VcsProviderRegistration, cwd: string) {
-  const checkout = await provider.detect(cwd);
+async function detectVcsCheckout(
+  provider: VcsProviderRegistration,
+  cwd: string,
+  projectRoot?: string,
+) {
+  const checkout =
+    projectRoot && provider.openProject
+      ? await provider.openProject(cwd, projectRoot)
+      : await provider.detect(cwd);
   if (!checkout) return null;
   const operations = [
     "status",

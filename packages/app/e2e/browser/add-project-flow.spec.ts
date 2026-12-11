@@ -1,5 +1,6 @@
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { test, expect } from "../support/fixtures";
@@ -76,6 +77,39 @@ async function expectProjectHasNoWorkspaces(projectId: string): Promise<void> {
 
 test.describe("Add project sheet", () => {
   test.describe.configure({ timeout: 180_000 });
+
+  test("opens an existing directory with the selected VCS and default project root", async ({
+    page,
+  }) => {
+    const folder = await createTempDirectory("paseo-vcs-picker-");
+    let projectId: string | null = null;
+    try {
+      execFileSync("git", ["init", "--quiet", folder.path]);
+      await gotoAppShell(page);
+      await openAddProjectFlow(page);
+      await addProjectFlowInput(page).fill(folder.path);
+      await page.getByTestId("project-vcs-provider").click();
+      await page.getByText("Git", { exact: true }).last().click();
+      await expect(page.getByTestId("project-vcs-root")).toHaveAttribute(
+        "placeholder",
+        folder.path,
+      );
+      await addProjectFlowSubmit(page).click();
+      projectId = await expectOpenedProject(page, path.basename(folder.path));
+      const client = await connectSeedClient();
+      try {
+        expect((await client.getProjectVcs(projectId)).selection).toEqual({
+          providerId: "git",
+          projectRoot: await realpath(folder.path),
+        });
+      } finally {
+        await client.close();
+      }
+    } finally {
+      if (projectId) await removeCreatedProject(folder.path, projectId);
+      await folder.cleanup();
+    }
+  });
 
   test("Add host replaces the project sheet when no hosts are connected", async ({ page }) => {
     await gotoAppShell(page);

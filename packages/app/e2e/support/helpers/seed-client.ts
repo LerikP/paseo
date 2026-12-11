@@ -51,6 +51,9 @@ export interface SeedDaemonClient {
     error: string | null;
   }>;
   removeProject(projectId: string): Promise<{ removedWorkspaceIds: string[] }>;
+  getProjectVcs(projectId: string): Promise<{
+    selection: import("@getpaseo/protocol/messages").ProjectVcsSelection | null;
+  }>;
   renameProject(projectId: string, customName: string | null): Promise<void>;
   fetchWorkspaces(options?: { filter?: { projectId?: string } }): Promise<{
     entries: SeedWorkspaceDescriptor[];

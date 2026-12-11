@@ -50,7 +50,7 @@ export interface AddProjectFlowState {
   hosts: AddProjectHost[];
   hostId: string | null;
   tab: AddProjectTab;
-  existing: ListDraft;
+  existing: ListDraft & { providerId?: string; projectRoot?: string };
   clone: CloneDraft;
   newFolder: NewFolderDraft;
   submission: AddProjectSubmission;
@@ -119,7 +119,7 @@ function withHost(state: AddProjectFlowState, hostId: string | null): AddProject
   return {
     ...state,
     hostId,
-    existing: { ...state.existing, selectedId: null },
+    existing: { query: state.existing.query, selectedId: null },
     clone: { ...state.clone, selectedId: null, location: null },
     newFolder: { ...state.newFolder, location: null },
     submission: IDLE,
@@ -146,7 +146,7 @@ export function selectAddProjectTab(
 /** Sets the search text of the current list tab. */
 export function setAddProjectQuery(state: AddProjectFlowState, query: string): AddProjectFlowState {
   if (state.tab === "existing") {
-    return { ...state, existing: { query, selectedId: null }, submission: IDLE };
+    return { ...state, existing: { ...state.existing, query, selectedId: null }, submission: IDLE };
   }
   if (state.tab === "clone") {
     return { ...state, clone: { ...state.clone, query, selectedId: null }, submission: IDLE };

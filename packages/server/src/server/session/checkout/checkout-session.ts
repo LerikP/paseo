@@ -694,6 +694,7 @@ export class CheckoutSession {
     const { cwd, paths, requestId } = msg;
     try {
       const commands = await this.workspaceGitService.resolveCommands(cwd);
+      assertCheckoutPaths(paths);
       await commands.discard(paths);
       await this.gitMutation.notifyGitMutation(cwd, "discard-changes");
       await this.scheduleDiffRefresh(cwd);
@@ -714,15 +715,7 @@ export class CheckoutSession {
   ): Promise<void> {
     const { cwd, paths, staged, requestId } = msg;
     try {
-      for (const path of paths) {
-        if (
-          /^(?:[/\\]|[a-z]:)/i.test(path) ||
-          path.includes("\0") ||
-          path.split(/[/\\]/).some((part) => !part || part === "." || part === "..")
-        ) {
-          throw new Error(`Expected a checkout-relative file path: ${path}`);
-        }
-      }
+      assertCheckoutPaths(paths);
       const commands = await this.workspaceGitService.resolveCommands(cwd);
       await commands.setStaged(paths, staged);
       await this.gitMutation.notifyGitMutation(cwd, "update-staging");
@@ -1665,4 +1658,16 @@ function toPullRequestTimelinePayloadItem(
   item: PullRequestTimelineItem,
 ): PullRequestTimelinePayloadItem {
   return item;
+}
+
+function assertCheckoutPaths(paths: string[]) {
+  for (const path of paths) {
+    if (
+      /^(?:[/\\]|[a-z]:)/i.test(path) ||
+      path.includes("\0") ||
+      path.split(/[/\\]/).some((part) => !part || part === "." || part === "..")
+    ) {
+      throw new Error(`Expected a checkout-relative file path: ${path}`);
+    }
+  }
 }

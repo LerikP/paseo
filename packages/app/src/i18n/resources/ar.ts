@@ -3798,6 +3798,13 @@ export const ar: TranslationResources = {
       },
     },
     project: {
+      vcs: {
+        title: "التحكم في الإصدارات",
+        provider: "المزوّد",
+        auto: "تلقائي",
+        root: "جذر المشروع",
+        unavailable: "المزوّد غير متاح: {{id}}",
+      },
       noEditableTarget: "هذا المشروع غير متاح للتحرير على هذا المضيف.",
       backToProjects: "العودة إلى المشاريع",
       edit: {

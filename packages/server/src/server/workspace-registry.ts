@@ -1,5 +1,10 @@
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
-import { WorkspaceVcsCheckoutSchema, type WorkspaceVcsCheckout } from "@getpaseo/protocol/messages";
+import {
+  ProjectVcsSelectionSchema,
+  type ProjectVcsSelection,
+  WorkspaceVcsCheckoutSchema,
+  type WorkspaceVcsCheckout,
+} from "@getpaseo/protocol/messages";
 import { promises as fs } from "node:fs";
 
 import type { Logger } from "pino";
@@ -23,6 +28,7 @@ const UntrustedWorkspaceSourceSchema = z.object({
 });
 
 const PersistedProjectRecordSchema = z.object({
+  vcsSelection: ProjectVcsSelectionSchema.nullable().optional(),
   projectId: z.string(),
   rootPath: z.string(),
   kind: z.enum(["git", "non_git"]),
@@ -149,6 +155,7 @@ export interface ProjectRegistry {
   list(): Promise<PersistedProjectRecord[]>;
   get(projectId: string): Promise<PersistedProjectRecord | null>;
   getOrCreateActiveByRoot(input: {
+    vcsSelection?: ProjectVcsSelection;
     rootPath: string;
     kind: PersistedProjectKind;
     displayName: string;
@@ -444,6 +451,7 @@ export class FileBackedProjectRegistry
   }
 
   async getOrCreateActiveByRoot(input: {
+    vcsSelection?: ProjectVcsSelection;
     rootPath: string;
     kind: PersistedProjectKind;
     displayName: string;
@@ -465,10 +473,15 @@ export class FileBackedProjectRegistry
             left.projectId.localeCompare(right.projectId),
         )[0];
       if (active) {
-        if (active.kind === input.kind && active.projectKey === (input.projectKey ?? null))
+        if (
+          !input.vcsSelection &&
+          active.kind === input.kind &&
+          active.projectKey === (input.projectKey ?? null)
+        )
           return active;
         const refreshed = {
           ...active,
+          ...(input.vcsSelection && { vcsSelection: input.vcsSelection }),
           kind: input.kind,
           projectKey: input.projectKey ?? null,
           updatedAt: input.timestamp,
@@ -489,6 +502,7 @@ export class FileBackedProjectRegistry
           createdAt: input.timestamp,
           updatedAt: input.timestamp,
         });
+        if (input.vcsSelection) record.vcsSelection = input.vcsSelection;
         await this.upsert(record);
         return record;
       }
