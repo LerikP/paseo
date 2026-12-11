@@ -1,4 +1,5 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useSessionStore } from "@/stores/session-store";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { usePullRequestConnection } from "@/git/pull-request-connection";
@@ -26,6 +27,7 @@ export interface UsePrPaneDataOptions {
 
 export interface UsePrPaneDataResult {
   canCreate: boolean;
+  canCreateDraft?: boolean;
   data: PrPaneData | null;
   forge: Forge;
   prNumber: number | null;
@@ -170,7 +172,13 @@ export function selectPrPaneState(input: SelectPrPaneStateInput): UsePrPaneDataR
   const data =
     identity.prNumber === null
       ? null
-      : mapPrPaneData(input.status, input.timelinePayload, undefined, input.forge ?? "github");
+      : mapPrPaneData(
+          input.status,
+          input.timelinePayload,
+          undefined,
+          input.forge ?? "github",
+          input.forgeActions,
+        );
   const statusRefreshing = input.statusIsFetching && !input.statusIsLoading;
   const timelineRefreshing = input.timelineIsFetching && !input.timelineIsLoading;
   const timelinePending =
@@ -178,6 +186,7 @@ export function selectPrPaneState(input: SelectPrPaneStateInput): UsePrPaneDataR
 
   return {
     data,
+    canCreateDraft: input.forgeActions?.includes("createDraft"),
     canCreate:
       input.githubFeaturesEnabled &&
       input.forgeActions?.includes("create") === true &&
@@ -210,6 +219,9 @@ export function usePrPaneData({
   const { t } = useTranslation();
   const { client: daemonClient, isConnected } = usePullRequestConnection(serverId);
   const checkoutPrStatus = useCheckoutPrStatusQuery({ serverId, cwd, enabled });
+  const reviewEnabled = useSessionStore(
+    (state) => state.sessions[serverId]?.serverInfo?.features?.pluginForgeReview === true,
+  );
   const status = checkoutPrStatus.status;
   const identity = extractPrRepoIdentity(status);
   const githubFeaturesEnabled = checkoutPrStatus.githubFeaturesEnabled;
@@ -266,7 +278,9 @@ export function usePrPaneData({
 
   return selectPrPaneState({
     status,
-    forgeActions: checkoutPrStatus.forgeActions,
+    forgeActions: reviewEnabled
+      ? checkoutPrStatus.forgeActions
+      : checkoutPrStatus.forgeActions?.filter((action) => action === "create"),
     statusPayloadError: checkoutPrStatus.payloadError,
     statusError: checkoutPrStatus.error,
     statusIsLoading: checkoutPrStatus.isLoading,

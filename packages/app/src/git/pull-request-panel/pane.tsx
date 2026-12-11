@@ -60,6 +60,7 @@ import {
   buildPullRequestThreadContextAttachment,
   canAddPullRequestActivityToChat,
 } from "./context-attachment";
+import { PluginDiscussion, PluginReviewActions, PluginReviewProvider } from "./plugin-review";
 import { ChecksSection, getCheckIdentity } from "./checks-section";
 import { getActivityVerbKey, getStateLabelKey } from "./data";
 import type { PrPaneActivity, PrPaneCheck, PrPaneData, PrState } from "./data";
@@ -179,19 +180,36 @@ function removeLoadingCheck(current: ReadonlySet<string>, checkKey: string): Rea
   return next;
 }
 
-export function PullRequestPane({
-  serverId,
-  cwd,
-  data,
-  activityLoading,
-  workspaceAttachmentScopeKey,
-}: {
+export function PullRequestPane(props: PullRequestPaneProps) {
+  const { serverId, cwd, data } = props;
+  if (!data.pluginReview) return <PullRequestPaneBody {...props} />;
+  return (
+    <PluginReviewProvider
+      serverId={serverId}
+      cwd={cwd}
+      data={data}
+      key={JSON.stringify([serverId, cwd, data.forge, data.number])}
+    >
+      <PullRequestPaneBody {...props} />
+    </PluginReviewProvider>
+  );
+}
+
+interface PullRequestPaneProps {
   serverId: string;
   cwd: string;
   data: PrPaneData;
   activityLoading: boolean;
   workspaceAttachmentScopeKey?: string;
-}) {
+}
+
+function PullRequestPaneBody({
+  serverId,
+  cwd,
+  data,
+  activityLoading,
+  workspaceAttachmentScopeKey,
+}: PullRequestPaneProps) {
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
   const toolbarRefreshButtonStyle = useCallback(
@@ -379,8 +397,7 @@ export function PullRequestPane({
           canFetchDetail &&
           daemonClient &&
           (ref?.checkRunId !== undefined || ref?.workflowRunId !== undefined) &&
-          data.repoOwner &&
-          data.repoName
+          canAddressCheckDetails(data)
         ) {
           try {
             const request = {
@@ -425,13 +442,7 @@ export function PullRequestPane({
       canFetchGitHubCheckDetails,
       cwd,
       daemonClient,
-      data.forge,
-      data.number,
-      data.provider,
-      data.repoName,
-      data.repoOwner,
-      data.title,
-      data.url,
+      data,
       workspaceAttachmentScopeKey,
     ],
   );
@@ -550,8 +561,10 @@ export function PullRequestPane({
           )}
         </Pressable>
 
+        <PluginReviewActions />
         {nativeChecksSection ?? (
           <ChecksSection
+            unavailable={data.checksUnavailable}
             checks={data.checks}
             open={checksOpen}
             onToggle={handleToggleChecks}
@@ -577,41 +590,51 @@ export function PullRequestPane({
           </>
         }
       />
-      <View style={sectionKitStyles.sectionBody}>
-        {timelineEntries.length > 0 && attachEnabled && visibleEntries.length > 0 ? (
-          <View style={styles.activityToolbar}>
-            <Button
-              variant="ghost"
-              size="sm"
-              leftIcon={MessageSquarePlus}
-              onPress={handleAddAllToChat}
-              disabled={activityLoading}
-            >
-              {t("workspace.git.pr.actions.addAllToChat")}
-            </Button>
-          </View>
-        ) : null}
-        {activityLoading ? <PrActivitySkeleton /> : null}
-        {!activityLoading && visibleEntries.length === 0 ? (
-          <Text style={sectionKitStyles.emptyText}>{t("workspace.git.pr.empty.noActivity")}</Text>
-        ) : null}
-        {!activityLoading
-          ? visibleEntries.map(({ entry, collapsed }) => (
-              <TimelineEntryCard
-                key={entry.id}
-                entry={entry}
-                collapsed={collapsed}
-                collapsedEntryIds={collapsedEntryIds}
-                attachEnabled={attachEnabled}
-                brandLabel={forgePresentation.brandLabel}
-                onAddToChat={handleAddActivityToChat}
-                onAddThreadToChat={handleAddThreadToChat}
-                onToggleCollapsed={handleToggleEntryCollapsed}
-              />
-            ))
-          : null}
-      </View>
+      {data.pluginReview ? (
+        <PluginDiscussion />
+      ) : (
+        <View style={sectionKitStyles.sectionBody}>
+          {timelineEntries.length > 0 && attachEnabled && visibleEntries.length > 0 ? (
+            <View style={styles.activityToolbar}>
+              <Button
+                variant="ghost"
+                size="sm"
+                leftIcon={MessageSquarePlus}
+                onPress={handleAddAllToChat}
+                disabled={activityLoading}
+              >
+                {t("workspace.git.pr.actions.addAllToChat")}
+              </Button>
+            </View>
+          ) : null}
+          {activityLoading ? <PrActivitySkeleton /> : null}
+          {!activityLoading && visibleEntries.length === 0 ? (
+            <Text style={sectionKitStyles.emptyText}>{t("workspace.git.pr.empty.noActivity")}</Text>
+          ) : null}
+          {!activityLoading
+            ? visibleEntries.map(({ entry, collapsed }) => (
+                <TimelineEntryCard
+                  key={entry.id}
+                  entry={entry}
+                  collapsed={collapsed}
+                  collapsedEntryIds={collapsedEntryIds}
+                  attachEnabled={attachEnabled}
+                  brandLabel={forgePresentation.brandLabel}
+                  onAddToChat={handleAddActivityToChat}
+                  onAddThreadToChat={handleAddThreadToChat}
+                  onToggleCollapsed={handleToggleEntryCollapsed}
+                />
+              ))
+            : null}
+        </View>
+      )}
     </PullRequestPaneSplit>
+  );
+}
+
+function canAddressCheckDetails(data: PrPaneData) {
+  return Boolean(
+    (data.repoOwner && data.repoName) || data.forgeActions?.includes("getCheckDetails"),
   );
 }
 

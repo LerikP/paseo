@@ -2788,6 +2788,7 @@ export class VoiceAssistantWebSocketServer {
         // COMPAT(forgeProviders): added in v0.2.0-beta.1. Drop the gate after
         // 2027-01-17 once the supported daemon floor is >= v0.2.0.
         forgeProviders: true,
+        pluginForgeReview: true,
         // COMPAT(selectiveAgentTimeline): added in v0.1.106, remove after 2027-01-12.
         selectiveAgentTimeline: true,
         // COMPAT(timelineFreshnessCheck): added after v0.15.3, remove after 2027-05-09.

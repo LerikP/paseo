@@ -899,9 +899,29 @@ Implement `ForgeProviderRegistration` from `@getpaseo/plugin/server`. Paseo pass
 Return a `ForgePullRequest` from `getCurrentPullRequest({ cwd, head })`, or `null` when the branch has no pull request.
 Use an HTTP or HTTPS URL for the review link.
 
-For a read-only adapter, implement only the lookup. To enable **Create PR**, implement `createPullRequest({ cwd, head, base, title, body })`
+Each lookup returns one snapshot of the current review iteration. Keep `number` stable across
+iterations. Supply `iterationId`, `reviewDecision`, `mergeable`, and `checks` when known.
+An empty check list means the forge reports no checks. Omit it or return `null` when the data
+is unavailable. Checks can link to their web view. For details inside Paseo, return a numeric
+`checkRunId` and implement `getCheckDetails({ cwd, prNumber, checkRunId })`.
+
+To enable **Create PR**, implement `createPullRequest({ cwd, head, base, title, body })`
 and return `{ number, url }`. The VCS provider must report a `baseRef` distinct from the current branch.
-When the panel creates a pull request, it uses the branch name as the initial title. Subsequent lookups must return the created pull request.
+The panel uses the branch name as the initial title. Set `supportsDraftCreation` to accept
+`draft: true`. Implement `publish` to publish a draft or an iteration with
+`hasUnpublishedChanges: true`. Publish only the supplied iteration and reject a stale target.
+
+Implement `merge`, `enableAutoMerge`, and `disableAutoMerge` independently. If the user
+chooses the method, list the supported methods in `mergeMethods` or `autoMergeMethods`.
+Omit the list when the service chooses. Return `autoMergeEnabled` on lookup while the policy
+is active. Report `state: "merged"` when the service completes the merge.
+
+Implement `listThreads({ cwd, prNumber, cursor })` for read-only discussions. Return complete
+threads with their authors, replies, resolution state and an opaque `nextCursor`, or `null`
+at the end. Inline threads carry a path, base or head side, inclusive line range and original
+`iterationId`. Preserve the thread and iteration IDs when mapping replies to service records.
+Implement `comment`, `reply` and `resolve` separately to expose those controls. Throw when a
+write fails or the service refuses it. Paseo displays the error and leaves retry to the user.
 
 ## Worktree managers {#worktree-managers}
 

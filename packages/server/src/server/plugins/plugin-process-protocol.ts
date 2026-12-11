@@ -27,14 +27,41 @@ import {
 } from "@getpaseo/plugin/server/provider";
 import { z } from "zod";
 import {
+  ForgeReviewActionSchema,
+  ForgeMergeMethodSchema,
   BranchSuggestionsRequestSchema,
   DiffSubscribeRequestSchema,
 } from "@getpaseo/protocol/messages";
 
+export const ForgeRegistrationSchema = z.object({
+  actions: z.array(
+    z.enum([
+      "create",
+      "createDraft",
+      "getCheckDetails",
+      "publish",
+      "merge",
+      "enableAutoMerge",
+      "disableAutoMerge",
+      "listThreads",
+      "comment",
+      "reply",
+      "resolve",
+    ]),
+  ),
+  mergeMethods: z.array(ForgeMergeMethodSchema).optional(),
+  autoMergeMethods: z.array(ForgeMergeMethodSchema).optional(),
+});
+export type ForgeRegistration = z.infer<typeof ForgeRegistrationSchema>;
+const forgeTarget = z.object({ cwd: z.string(), prNumber: z.number().int().positive() });
 const ForgeInvocationSchema = z.discriminatedUnion("operation", [
+  forgeTarget.extend({ operation: z.literal("apply"), action: ForgeReviewActionSchema }),
+  forgeTarget.extend({ operation: z.literal("threads"), cursor: z.string().optional() }),
+  forgeTarget.extend({ operation: z.literal("details"), checkRunId: z.number().int().positive() }),
   z.object({ operation: z.literal("status"), cwd: z.string(), head: z.string() }),
   z.object({
     operation: z.literal("create"),
+    draft: z.boolean().optional(),
     cwd: z.string(),
     head: z.string(),
     base: z.string(),
@@ -316,7 +343,7 @@ export type PluginProcessMessage =
       subscriptions?: string[];
       providers: PluginProviderMetadata[];
       usageSources?: PluginUsageSourceMetadata[];
-      forge?: { canCreate: boolean };
+      forge?: ForgeRegistration;
       hasVcsProvider?: boolean;
       hooks?: string[];
       worktreeManager?: PluginWorktreeManagerCapabilities | null;
@@ -664,7 +691,7 @@ export const PluginProcessMessageSchema: z.ZodType<PluginProcessMessage> = z.dis
         subscriptions: z.array(z.string()).optional(),
         providers: z.array(providerMetadataSchema),
         usageSources: z.array(usageSourceMetadataSchema).optional(),
-        forge: z.object({ canCreate: z.boolean() }).optional(),
+        forge: ForgeRegistrationSchema.optional(),
         hasVcsProvider: z.boolean().optional(),
         hooks: hooksSchema.optional(),
         worktreeManager: worktreeManagerCapabilitiesSchema.nullable().optional(),

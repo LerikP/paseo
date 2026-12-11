@@ -5900,7 +5900,7 @@ export class DaemonClientCore {
 
   async checkoutPrCreate(
     cwd: string,
-    input: { title?: string; body?: string; baseRef?: string },
+    input: { title?: string; body?: string; baseRef?: string; draft?: boolean },
     requestId?: string,
   ): Promise<CheckoutPrCreatePayload> {
     return this.sendCorrelatedSessionRequest({
@@ -5908,11 +5908,34 @@ export class DaemonClientCore {
       message: {
         type: "checkout_pr_create_request",
         cwd,
+        draft: input.draft,
         title: input.title,
         body: input.body,
         baseRef: input.baseRef,
       },
       responseType: "checkout_pr_create_response",
+    });
+  }
+
+  async applyForgeReviewAction(
+    input: Omit<
+      Extract<SessionInboundMessage, { type: "checkout.forge.apply_review_action.request" }>,
+      "type" | "requestId"
+    >,
+  ) {
+    return this.sendNamespacedCorrelatedSessionRequest<"checkout.forge.apply_review_action.response">(
+      { message: { ...input, type: "checkout.forge.apply_review_action.request" } },
+    );
+  }
+
+  async listForgeThreads(
+    input: Omit<
+      Extract<SessionInboundMessage, { type: "checkout.forge.list_threads.request" }>,
+      "type" | "requestId"
+    >,
+  ) {
+    return this.sendNamespacedCorrelatedSessionRequest<"checkout.forge.list_threads.response">({
+      message: { ...input, type: "checkout.forge.list_threads.request" },
     });
   }
 

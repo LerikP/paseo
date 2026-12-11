@@ -151,6 +151,7 @@ export function normalizeCheckoutPrStatusPayload(
   }
   const payload: CheckoutPrStatusWireStatus = {
     ...(forge ? { forge } : {}),
+    ...(status.pluginReview && { pluginReview: status.pluginReview }),
     number: status.number,
     url: status.url,
     title: status.title,

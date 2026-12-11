@@ -568,7 +568,8 @@ test("uses a plugin forge from a separate non-Git VCS checkout", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "paseo-plugin-forge-"));
   const checkout = path.join(root, "checkout");
   const readOnlyCheckout = path.join(root, "read-only");
-  await Promise.all([mkdir(checkout), mkdir(readOnlyCheckout)]);
+  const mergeCheckout = path.join(root, "merge-only");
+  await Promise.all([mkdir(checkout), mkdir(readOnlyCheckout), mkdir(mergeCheckout)]);
   async function plugin(id: string, contribution: string) {
     const directory = path.join(root, id);
     await mkdir(directory);
@@ -582,6 +583,7 @@ test("uses a plugin forge from a separate non-Git VCS checkout", async () => {
     await writeFile(
       path.join(directory, "index.server.ts"),
       `import path from "node:path";
+       import {readFileSync, appendFileSync} from "node:fs";
        export default function contribute(server) { ${contribution}; return () => {}; }`,
     );
     return directory;
@@ -591,6 +593,7 @@ test("uses a plugin forge from a separate non-Git VCS checkout", async () => {
     `
     server.registerVcsProvider({
       detect(cwd) {
+        if (path.basename(cwd) === "merge-only") return { root: cwd, forge: "test-merge" };
         if (path.basename(cwd) === "read-only") return { root: cwd, forge: "test-read-only" };
         return path.basename(cwd) === "checkout" ? { root: cwd, forge: "test-review" } : null;
       },
@@ -604,23 +607,84 @@ test("uses a plugin forge from a separate non-Git VCS checkout", async () => {
     "test-review",
     `
     let title = "Checkout review";
+    let draft = false;
+    let autoMerge = false;
+    let resolved = false;
+    const replies = [];
+    const comments = [];
+    function record(cwd, operation) { appendFileSync(path.join(cwd, "writes"), operation + "\\n"); }
+    function facts(cwd) { return JSON.parse(readFileSync(path.join(cwd, "facts"), "utf8")); }
     server.registerForge({
+      supportsDraftCreation: true,
+      getCheckDetails({checkRunId, prNumber}) {
+        if (prNumber !== 42) throw new Error("Wrong PR");
+        return {checkRunId, name:"build", output:{summary:"job output"}};
+      },
+      publish({cwd}) {
+        record(cwd, "publish");
+        if (facts(cwd).refuse) throw new Error("Publication refused");
+        draft = false;
+      },
+      enableAutoMerge({method}) {
+        if (method !== undefined) throw new Error("Method is service-controlled");
+        autoMerge = true;
+      },
+      disableAutoMerge({cwd}) {
+        record(cwd, "disable");
+        if (facts(cwd).refuse) throw new Error("Cancellation refused");
+        autoMerge = false;
+      },
+      listThreads({cursor}) {
+        const comment = { id:"first", author:"Reviewer", createdAt:1, body:"Please clarify" };
+        if (cursor === "page2") return {threads: comments, nextCursor:null};
+        return {threads:[{threadId:"thread", iterationId:"0", resolved, comment, replies,
+          anchor:{path:"src/lib.ts", side:"base", startLine:5, endLine:8}}], nextCursor:"page2"};
+      },
+      comment({body}) {
+        comments.push({threadId:"general", resolved:false, comment:{id:"posted", author:"User", createdAt:2, body}, replies:[]});
+      },
+      reply({cwd, threadId, iterationId, body}) {
+        record(cwd, "reply");
+        if (facts(cwd).refuse) throw new Error("Reply refused");
+        if (threadId !== "thread" || iterationId !== "0") throw new Error("Wrong thread iteration");
+        replies.push({id:"reply", author:"User", createdAt:3, body});
+      },
+      resolve({threadId, iterationId}) {
+        if (threadId !== "thread" || iterationId !== "0") throw new Error("Wrong thread iteration");
+        resolved = true;
+      },
       getCurrentPullRequest({ cwd, head }) {
         if (path.basename(cwd) !== "checkout" || head !== "feature") throw new Error("Wrong checkout");
-        return { number: 42, title, url: ${JSON.stringify(url)}, state: "open", baseRefName: "trunk", headRefName: head };
+        const { iteration, merged } = facts(cwd);
+        return { number: 42, title, isDraft:draft, autoMergeEnabled:autoMerge, iterationId: String(iteration),
+          checks: iteration === 4 ? [] : iteration === 3 ? null : [{ name: "build", status: ["pending", "failure", "success"][iteration], checkRunId: 7, url: null }],
+          reviewDecision: iteration === 2 ? "approved" : "pending",
+          mergeable: iteration === 2 ? "MERGEABLE" : "UNKNOWN", url: ${JSON.stringify(url)}, state: merged ? "merged" : "open", baseRefName: "trunk", headRefName: head };
       },
       createPullRequest(input) {
         if (input.base !== "trunk" || input.head !== "feature") throw new Error("Wrong refs");
         title = input.title;
+        draft = input.draft === true;
         return { number: 42, url: ${JSON.stringify(url)} };
       },
     });
   `,
   );
+  const mergeOnly = await plugin(
+    "test-merge",
+    `
+    let merged = false;
+    server.registerForge({
+      getCurrentPullRequest(){return {number:42,title:"Merge test",url:${JSON.stringify(url)},state:merged ? "merged":"open",baseRefName:"trunk",headRefName:"feature"};},
+      mergeMethods:["rebase"],
+      merge({method}){if(method !== "rebase") throw new Error("Wrong method"); merged=true;}
+    });`,
+  );
   const readOnly = await plugin(
     "test-read-only",
     `
-    server.registerForge({ getCurrentPullRequest() { return null; } });
+    server.registerForge({ getCurrentPullRequest() { return {number:42, title:"Read only", url:${JSON.stringify(url)}, state:"open", baseRefName:"trunk", headRefName:"feature"}; },
+      listThreads(){return {threads:[],nextCursor:null};} });
   `,
   );
   const daemon = await createTestPaseoDaemon({ pluginsEnabled: true });
@@ -632,18 +696,126 @@ test("uses a plugin forge from a separate non-Git VCS checkout", async () => {
       await client.createWorkspace({ source: { kind: "directory", path: checkout } }),
     ).toMatchObject({ error: null });
     expect(await client.checkoutPrStatus(checkout)).toMatchObject({ status: null });
+    const setFacts = (iteration: number, refuse = false, merged = false) =>
+      writeFile(path.join(checkout, "facts"), JSON.stringify({ iteration, refuse, merged }));
+    await setFacts(0);
     expect((await client.installDirectoryPlugin(review)).status).toBe("running");
     const current = () => client.checkoutPrStatus(checkout);
+    const actions = [
+      "create",
+      "createDraft",
+      "getCheckDetails",
+      "publish",
+      "enableAutoMerge",
+      "disableAutoMerge",
+      "listThreads",
+      "comment",
+      "reply",
+      "resolve",
+    ];
     const expected = { number: 42, url, title: "Checkout review", state: "open" };
     await expect
       .poll(current)
-      .toMatchObject({ status: expected, forge: "test-review", forgeActions: ["create"] });
-    expect(await client.checkoutPrCreate(checkout, {})).toMatchObject({
+      .toMatchObject({ status: expected, forge: "test-review", forgeActions: actions });
+    expect(
+      await client.checkoutForgeGetCheckDetails({
+        cwd: checkout,
+        changeRequestNumber: 42,
+        checkRunId: 7,
+      }),
+    ).toMatchObject({ error: null, details: { output: { summary: "job output" } } });
+    for (const [iteration, status] of [
+      "pending",
+      "failure",
+      "success",
+      "unavailable",
+      "none",
+    ].entries()) {
+      await setFacts(iteration);
+      await client.checkoutRefresh(checkout);
+      await expect.poll(current).toMatchObject({
+        status: {
+          checksStatus: iteration === 3 ? "none" : status,
+          reviewDecision: iteration === 2 ? "approved" : "pending",
+          mergeable: iteration === 2 ? "MERGEABLE" : "UNKNOWN",
+          checks: iteration >= 3 ? [] : [{ name: "build", status, checkRunId: 7 }],
+          pluginReview: { iterationId: String(iteration), checksAvailable: iteration !== 3 },
+        },
+      });
+    }
+    expect(await client.checkoutPrCreate(checkout, { draft: true })).toMatchObject({
       number: 42,
       url,
       error: null,
     });
-    await expect.poll(current).toMatchObject({ status: { title: "feature" } });
+    await expect.poll(current).toMatchObject({ status: { title: "feature", isDraft: true } });
+    const target = { cwd: checkout, forge: "test-review", prNumber: 42 };
+    const act = (action: Parameters<typeof client.applyForgeReviewAction>[0]["action"]) =>
+      client.applyForgeReviewAction({ ...target, action });
+    await setFacts(4, true);
+    expect((await act({ kind: "publish", iterationId: "4" })).error?.message).toContain(
+      "Publication refused",
+    );
+    expect(
+      (await act({ kind: "reply", threadId: "thread", iterationId: "0", body: "Retry later" }))
+        .error?.message,
+    ).toContain("Reply refused");
+    expect((await current()).status?.isDraft).toBe(true);
+    await setFacts(4);
+    expect((await act({ kind: "publish", iterationId: "4" })).error).toBeNull();
+    await expect.poll(current).toMatchObject({ status: { number: 42, isDraft: false } });
+    expect((await act({ kind: "merge", iterationId: "4" })).error?.message).toContain(
+      "does not support",
+    );
+    expect(
+      (await act({ kind: "enableAutoMerge", method: "merge", iterationId: "4" })).error?.message,
+    ).toContain("Unsupported merge method");
+    expect((await act({ kind: "enableAutoMerge", iterationId: "4" })).error).toBeNull();
+    await expect
+      .poll(current)
+      .toMatchObject({ status: { state: "open", pluginReview: { autoMergeEnabled: true } } });
+    await setFacts(4, true);
+    expect((await act({ kind: "disableAutoMerge" })).error?.message).toContain(
+      "Cancellation refused",
+    );
+    await setFacts(4);
+    expect((await act({ kind: "disableAutoMerge" })).error).toBeNull();
+    await expect
+      .poll(current)
+      .toMatchObject({ status: { pluginReview: { autoMergeEnabled: false } } });
+    expect((await act({ kind: "comment", body: "General comment" })).error).toBeNull();
+    expect(
+      (
+        await act({
+          kind: "reply",
+          threadId: "thread",
+          iterationId: "0",
+          body: "Earlier iteration",
+        })
+      ).error,
+    ).toBeNull();
+    expect((await act({ kind: "resolve", threadId: "thread", iterationId: "0" })).error).toBeNull();
+    const first = await client.listForgeThreads(target);
+    expect(first.page).toMatchObject({
+      nextCursor: "page2",
+      threads: [
+        {
+          iterationId: "0",
+          resolved: true,
+          anchor: { path: "src/lib.ts", side: "base", startLine: 5, endLine: 8 },
+          replies: [{ author: "User", body: "Earlier iteration" }],
+        },
+      ],
+    });
+    expect(
+      (await client.listForgeThreads({ ...target, cursor: first.page!.nextCursor! })).page,
+    ).toMatchObject({ nextCursor: null, threads: [{ comment: { body: "General comment" } }] });
+    expect((await current()).status?.reviewDecision).toBe("pending");
+    expect((await act({ kind: "enableAutoMerge", iterationId: "4" })).error).toBeNull();
+    await setFacts(4, false, true);
+    await client.checkoutRefresh(checkout);
+    await expect.poll(current).toMatchObject({ status: { isMerged: true } });
+    await setFacts(0);
     await client.disablePlugin("test-review");
     await expect.poll(current).toMatchObject({ status: null, githubFeaturesEnabled: false });
     expect(await client.checkoutPrCreate(checkout, {})).toMatchObject({
@@ -656,15 +828,63 @@ test("uses a plugin forge from a separate non-Git VCS checkout", async () => {
       error: null,
       branches: ["feature"],
     });
+    expect((await client.listForgeThreads(target)).error).not.toBeNull();
     await client.enablePlugin("test-review");
-    await expect.poll(current).toMatchObject({ status: expected, forgeActions: ["create"] });
+    await expect.poll(current).toMatchObject({ status: expected, forgeActions: actions });
+    expect((await client.listForgeThreads(target)).page?.threads[0]?.replies).toEqual([]);
+    expect((await readFile(path.join(checkout, "writes"), "utf8")).trim().split("\n")).toEqual([
+      "publish",
+      "reply",
+      "publish",
+      "disable",
+      "disable",
+      "reply",
+    ]);
     expect((await client.installDirectoryPlugin(readOnly)).status).toBe("running");
     expect(await client.checkoutPrStatus(readOnlyCheckout)).toMatchObject({
       forge: "test-read-only",
       githubFeaturesEnabled: true,
-      status: null,
-      forgeActions: [],
+      status: { title: "Read only" },
+      forgeActions: ["listThreads"],
     });
+    const readTarget = { ...target, cwd: readOnlyCheckout, forge: "test-read-only" };
+    expect((await client.listForgeThreads(readTarget)).page).toEqual({
+      threads: [],
+      nextCursor: null,
+    });
+    expect(
+      (
+        await client.applyForgeReviewAction({
+          ...readTarget,
+          action: { kind: "comment", body: "forbidden" },
+        })
+      ).error?.message,
+    ).toContain("does not support");
+    expect((await client.installDirectoryPlugin(mergeOnly)).status).toBe("running");
+    const mergeTarget = { ...target, cwd: mergeCheckout, forge: "test-merge" };
+    expect(await client.checkoutPrStatus(mergeCheckout)).toMatchObject({
+      forgeActions: ["merge"],
+      status: { pluginReview: { mergeMethods: ["rebase"] } },
+    });
+    expect(
+      (
+        await client.applyForgeReviewAction({
+          ...mergeTarget,
+          action: { kind: "merge", method: "squash" },
+        })
+      ).error?.message,
+    ).toContain("Unsupported merge method");
+    expect(
+      (
+        await client.applyForgeReviewAction({
+          ...mergeTarget,
+          action: { kind: "merge", method: "rebase" },
+        })
+      ).error,
+    ).toBeNull();
+    await expect
+      .poll(() => client.checkoutPrStatus(mergeCheckout))
+      .toMatchObject({ status: { isMerged: true } });
     expect(await client.checkoutPrCreate(readOnlyCheckout, {})).toMatchObject({
       number: null,
       error: { message: expect.stringContaining("does not support") },

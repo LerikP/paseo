@@ -1,4 +1,9 @@
-import type { ForgeSearchKind } from "@getpaseo/protocol/messages";
+import type {
+  ForgeReviewAction,
+  ForgeDiscussionPage,
+  PluginReviewStatus,
+  ForgeSearchKind,
+} from "@getpaseo/protocol/messages";
 import type { ChangeRequestSource } from "./change-request-source.js";
 
 export type ForgeSearchRequestKind = ForgeSearchKind | "github-issue" | "github-pr" | "pr";
@@ -115,6 +120,7 @@ export type ForgeAuthState =
 export type ForgeSpecificStatusFacts = { forge: string } & Record<string, unknown>;
 
 export interface CurrentPullRequestStatus {
+  pluginReview?: PluginReviewStatus;
   number?: number;
   repoOwner?: string;
   repoName?: string;
@@ -430,6 +436,7 @@ export type SearchIssuesAndPrsOptions = {
 } & ForgeReadOptions;
 
 export interface CreatePullRequestOptions {
+  draft?: boolean;
   cwd: string;
   title: string;
   head: string;
@@ -457,7 +464,17 @@ export function isOnDefaultBranch(
 
 export interface ForgeService {
   /** Explicit mutation support for SDK adapters. Built-ins use their native merge facts. */
-  actions?: "create"[];
+  actions?: string[];
+  applyReviewAction?(input: {
+    cwd: string;
+    prNumber: number;
+    action: ForgeReviewAction;
+  }): Promise<void>;
+  listDiscussionThreads?(input: {
+    cwd: string;
+    prNumber: number;
+    cursor?: string;
+  }): Promise<ForgeDiscussionPage>;
   listPullRequests(options: ListPullRequestsOptions): Promise<PullRequestSummary[]>;
   listIssues(options: ListIssuesOptions): Promise<IssueSummary[]>;
   getPullRequest(options: GetPullRequestOptions): Promise<PullRequestSummary>;

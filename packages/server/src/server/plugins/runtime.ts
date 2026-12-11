@@ -188,7 +188,7 @@ interface LoadedPlugin {
   subscriptionMethods: ReadonlySet<string>;
   subscriptions: Map<string, BufferedPluginSubscription>;
   hooks: string[];
-  forge?: { canCreate: boolean };
+  forge?: import("./plugin-process-protocol.js").ForgeRegistration;
   hasVcsProvider: boolean;
   worktreeManager: PluginWorktreeManagerCapabilities | null;
   providers: readonly PluginProviderMetadata[];
@@ -967,7 +967,7 @@ export class PluginRuntime {
   getForgeService(id: string) {
     const plugin = this.plugins.get(id);
     if (!plugin?.forge) return null;
-    return createPluginForgeService(id, plugin.forge.canCreate, async (request) => {
+    return createPluginForgeService(id, plugin.forge, async (request) => {
       if (this.plugins.get(id) !== plugin) throw new Error(`Forge is unavailable: ${id}`);
       return this.request(plugin, { type: "forge.invoke", requestId: randomUUID(), request });
     });

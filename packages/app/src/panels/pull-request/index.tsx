@@ -63,7 +63,11 @@ export function PullRequestContent(input: {
     <View style={styles.empty} testID="pull-request-empty-state">
       <Text style={styles.emptyTitle}>{t("panels.pullRequest.emptyTitle")}</Text>
       {input.prPane.canCreate ? (
-        <CreatePullRequestButton serverId={input.serverId} cwd={input.cwd} />
+        <CreatePullRequestButton
+          serverId={input.serverId}
+          cwd={input.cwd}
+          canCreateDraft={input.prPane.canCreateDraft}
+        />
       ) : (
         <Text style={styles.emptyDescription}>{t("panels.pullRequest.emptyDescription")}</Text>
       )}
@@ -71,27 +75,45 @@ export function PullRequestContent(input: {
   );
 }
 
-function CreatePullRequestButton({ serverId, cwd }: { serverId: string; cwd: string }) {
+function CreatePullRequestButton({
+  serverId,
+  cwd,
+  canCreateDraft,
+}: {
+  serverId: string;
+  cwd: string;
+  canCreateDraft?: boolean;
+}) {
   const { t } = useTranslation();
   const [error, setError] = useState<string | null>(null);
   const create = useCheckoutGitActionsStore((state) => state.createPr);
   const pending = useCheckoutGitActionsStore(
     (state) => state.getStatus({ serverId, cwd, actionId: "create-pr" }) === "pending",
   );
-  const onCreate = useCallback(() => {
-    setError(null);
-    void create({ serverId, cwd }).catch((cause) =>
-      setError(
-        cause instanceof Error ? cause.message : t("workspace.git.actions.toasts.failedCreatePr"),
-      ),
-    );
-  }, [create, serverId, cwd, t]);
+  const onCreate = useCallback(
+    (draft: boolean) => {
+      setError(null);
+      void create({ serverId, cwd, draft }).catch((cause) =>
+        setError(
+          cause instanceof Error ? cause.message : t("workspace.git.actions.toasts.failedCreatePr"),
+        ),
+      );
+    },
+    [create, serverId, cwd, t],
+  );
+  const createRegular = useCallback(() => onCreate(false), [onCreate]);
+  const createDraft = useCallback(() => onCreate(true), [onCreate]);
   return (
     <>
       {error && <Alert size="sm" variant="error" description={error} />}
-      <Button accessibilityRole="button" loading={pending} onPress={onCreate}>
+      <Button accessibilityRole="button" loading={pending} onPress={createRegular}>
         {t("workspace.git.actions.createPr.label")}
       </Button>
+      {canCreateDraft && (
+        <Button variant="secondary" disabled={pending} onPress={createDraft}>
+          {t("panels.pullRequest.review.createDraft")}
+        </Button>
+      )}
     </>
   );
 }

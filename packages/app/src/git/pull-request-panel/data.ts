@@ -83,6 +83,10 @@ export interface PrPaneActivity {
 
 export interface PrPaneData {
   provider: PullRequestProviderMetadata;
+  pluginReview?: NonNullable<CheckoutPrStatus>["pluginReview"];
+  forgeActions?: readonly string[];
+  checksUnavailable?: boolean;
+  mergeable?: NonNullable<CheckoutPrStatus>["mergeable"];
   /** The forge hosting this change request. */
   forge: Forge;
   number: number;
@@ -93,7 +97,7 @@ export interface PrPaneData {
   title: string;
   state: PrState;
   url: string;
-  reviewDecision: "approved" | "changes_requested" | "pending";
+  reviewDecision: "approved" | "changes_requested" | "pending" | null;
   awaitingReviewers: string[];
   checks: PrPaneCheck[];
   /**
@@ -114,6 +118,7 @@ export function mapPrPaneData(
   timeline: PullRequestTimeline | null | undefined,
   nowMs = Date.now(),
   forge: Forge = "github",
+  forgeActions?: readonly string[],
 ): PrPaneData | null {
   if (!status) {
     return null;
@@ -132,13 +137,22 @@ export function mapPrPaneData(
     provider,
     forge,
     number,
+    ...(status.pluginReview && {
+      forgeActions,
+      pluginReview: status.pluginReview,
+      checksUnavailable: status.pluginReview.checksAvailable === false,
+      mergeable: status.mergeable,
+    }),
     repoOwner: status.repoOwner,
     repoName: status.repoName,
     projectPath: status.projectPath,
     title: status.title,
     state: derivePrState(status),
     url: status.url,
-    reviewDecision: mapReviewDecision(status.reviewDecision),
+    reviewDecision:
+      status.pluginReview && !status.reviewDecision
+        ? null
+        : mapReviewDecision(status.reviewDecision),
     // Requested reviewers are intentionally unwired until the server exposes them.
     awaitingReviewers: [],
     checks: mapChecks(status, forge),

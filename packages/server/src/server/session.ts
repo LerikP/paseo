@@ -3778,6 +3778,10 @@ export class Session {
         return this.checkoutSession.handleCheckoutPrCreateRequest(msg);
       case "checkout_pr_merge_request":
         return this.checkoutSession.handleCheckoutPrMergeRequest(msg);
+      case "checkout.forge.apply_review_action.request":
+        return this.checkoutSession.handleReviewAction(msg);
+      case "checkout.forge.list_threads.request":
+        return this.checkoutSession.handleListThreads(msg);
       case "checkout.forge.set_auto_merge.request":
       case "checkout.github.set_auto_merge.request":
         return this.checkoutSession.handleCheckoutForgeSetAutoMergeRequest(msg);

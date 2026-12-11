@@ -89,6 +89,7 @@ export type GitMutationRefreshReason =
   | "merge-to-base"
   | "merge-from-base"
   | "merge-pr"
+  | "forge-review-action"
   | "enable-pr-auto-merge"
   | "disable-pr-auto-merge"
   | "create-pr"

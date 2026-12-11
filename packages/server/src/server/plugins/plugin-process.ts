@@ -665,7 +665,29 @@ export function createPluginWorker(options: {
       hooks: hooks.catalog(),
       worktreeManager: worktreeManagerCapabilities(),
       forge: forgeProvider
-        ? { canCreate: typeof forgeProvider.createPullRequest === "function" }
+        ? {
+            actions: [
+              ...(forgeProvider.createPullRequest ? ["create" as const] : []),
+              ...(forgeProvider.createPullRequest && forgeProvider.supportsDraftCreation
+                ? ["createDraft" as const]
+                : []),
+              ...(
+                [
+                  "getCheckDetails",
+                  "publish",
+                  "merge",
+                  "enableAutoMerge",
+                  "disableAutoMerge",
+                  "listThreads",
+                  "comment",
+                  "reply",
+                  "resolve",
+                ] as const
+              ).filter((key) => typeof forgeProvider?.[key] === "function"),
+            ],
+            mergeMethods: forgeProvider.mergeMethods,
+            autoMergeMethods: forgeProvider.autoMergeMethods,
+          }
         : undefined,
       hasVcsProvider: vcsProvider !== null,
       tunnelProviders: tunnelProviderCatalog(),
@@ -1018,9 +1040,72 @@ export function createPluginWorker(options: {
     if (!forgeProvider) throw new Error("No forge registered");
     if (request.operation === "status")
       return forgeProvider.getCurrentPullRequest({ cwd: request.cwd, head: request.head });
-    if (!forgeProvider.createPullRequest) throw new Error("Forge does not support creation");
-    const { operation: _, ...input } = request;
-    return forgeProvider.createPullRequest(input);
+    if (request.operation === "create" && forgeProvider.createPullRequest) {
+      const { operation: _, ...input } = request;
+      return forgeProvider.createPullRequest(input);
+    }
+    if (request.operation === "details" && forgeProvider.getCheckDetails) {
+      const { operation: _, ...input } = request;
+      return forgeProvider.getCheckDetails(input);
+    }
+    if (request.operation === "threads" && forgeProvider.listThreads) {
+      const { operation: _, ...input } = request;
+      return forgeProvider.listThreads(input);
+    }
+    if (request.operation === "apply") return applyForgeAction(forgeProvider, request);
+    throw new Error("Forge does not support this operation");
+  }
+
+  async function applyForgeAction(
+    provider: ForgeProviderRegistration,
+    request: Extract<
+      import("./plugin-process-protocol.js").ForgeInvocation,
+      { operation: "apply" }
+    >,
+  ) {
+    const target = { cwd: request.cwd, prNumber: request.prNumber };
+    const action = request.action;
+    // Keep the command and its input correlated while dispatching optional SDK methods.
+    switch (action.kind) {
+      case "merge":
+      case "enableAutoMerge":
+        await call(provider[action.kind], {
+          ...target,
+          method: action.method,
+          iterationId: action.iterationId,
+        });
+        break;
+      case "disableAutoMerge":
+        await call(provider.disableAutoMerge, target);
+        break;
+      case "publish":
+        await call(provider.publish, { ...target, iterationId: action.iterationId });
+        break;
+      case "comment":
+        await call(provider.comment, { ...target, body: action.body });
+        break;
+      case "reply":
+        await call(provider.reply, {
+          ...target,
+          threadId: action.threadId,
+          iterationId: action.iterationId,
+          body: action.body,
+        });
+        break;
+      case "resolve":
+        await call(provider.resolve, {
+          ...target,
+          threadId: action.threadId,
+          iterationId: action.iterationId,
+        });
+        break;
+    }
+    return null;
+
+    async function call<T>(command: ((input: T) => void | Promise<void>) | undefined, input: T) {
+      if (!command) throw new Error("Forge does not support this operation");
+      await command.call(provider, input);
+    }
   }
 
   // IPC timeouts leave plugin callbacks running. An inspection must observe their settled state.

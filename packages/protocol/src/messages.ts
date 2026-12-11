@@ -1,3 +1,9 @@
+import {
+  PluginReviewStatusSchema,
+  ForgeReviewActionSchema,
+  ForgeDiscussionPageSchema,
+} from "./forge-review.js";
+export * from "./forge-review.js";
 import { AgentMessageSchema } from "./agent-message.js";
 import { AgentQueueCollection } from "./sync/resources.js";
 import {
@@ -2926,8 +2932,24 @@ export const CheckoutSetStagedRequestSchema = CheckoutDiscardChangesRequestSchem
   staged: z.boolean(),
 });
 
+const forgeReviewTarget = z.object({
+  cwd: z.string(),
+  forge: z.string().min(1),
+  prNumber: z.number().int().positive(),
+  requestId: z.string(),
+});
+export const ForgeReviewActionRequestSchema = forgeReviewTarget.extend({
+  type: z.literal("checkout.forge.apply_review_action.request"),
+  action: ForgeReviewActionSchema,
+});
+export const ForgeListThreadsRequestSchema = forgeReviewTarget.extend({
+  type: z.literal("checkout.forge.list_threads.request"),
+  cursor: z.string().min(1).optional(),
+});
+
 export const CheckoutPrCreateRequestSchema = z.object({
   type: z.literal("checkout_pr_create_request"),
+  draft: z.boolean().optional(),
   cwd: z.string(),
   title: z.string().optional(),
   body: z.string().optional(),
@@ -4104,6 +4126,8 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   CheckoutCommitsListRequestSchema,
   CheckoutWorktreesListRequestSchema,
   CheckoutCommitFileDiffRequestSchema,
+  ForgeReviewActionRequestSchema,
+  ForgeListThreadsRequestSchema,
   CheckoutForgeGetCheckDetailsRequestSchema,
   CheckoutGithubGetCheckDetailsRequestSchema,
   CheckoutPrStatusRequestSchema,
@@ -4615,6 +4639,7 @@ export const ServerInfoStatusPayloadSchema = z
         // Daemon advertises pluggable non-GitHub forge support (the forge registry);
         // the client gates non-GitHub setup UI on it.
         forgeProviders: z.boolean().optional(),
+        pluginForgeReview: z.boolean().optional(),
         // COMPAT(selectiveAgentTimeline): added in v0.1.106, remove after 2027-01-12.
         selectiveAgentTimeline: z.boolean().optional(),
         // COMPAT(timelineFreshnessCheck): added after v0.15.3, remove after 2027-05-09.
@@ -6595,6 +6620,7 @@ const CheckoutPrGithubStatusSchema = CheckoutPrGithubStatusObjectSchema.optional
 const CheckoutPrForgeSpecificSchema = z.unknown().optional();
 
 export const CheckoutPrStatusSchema = z.object({
+  pluginReview: PluginReviewStatusSchema.optional(),
   // COMPAT(forge): added in v0.2.0-beta.1. Remove the GitHub default after
   // 2027-01-17 once the supported daemon floor is >= v0.2.0.
   forge: z.string().optional().default("github"),
@@ -6955,6 +6981,19 @@ export const CheckoutGithubCheckDetailsSchema = z.object({
 });
 
 export const CheckoutCheckDetailsSchema = CheckoutGithubCheckDetailsSchema;
+
+export const ForgeReviewActionResponseSchema = z.object({
+  type: z.literal("checkout.forge.apply_review_action.response"),
+  payload: z.object({ requestId: z.string(), error: CheckoutErrorSchema.nullable() }),
+});
+export const ForgeListThreadsResponseSchema = z.object({
+  type: z.literal("checkout.forge.list_threads.response"),
+  payload: z.object({
+    requestId: z.string(),
+    page: ForgeDiscussionPageSchema.nullable(),
+    error: CheckoutErrorSchema.nullable(),
+  }),
+});
 
 export const CheckoutForgeGetCheckDetailsResponseSchema = z.object({
   type: z.literal("checkout.forge.get_check_details.response"),
@@ -8633,6 +8672,8 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   CheckoutCommitsListResponseSchema,
   CheckoutWorktreesListResponseSchema,
   CheckoutCommitFileDiffResponseSchema,
+  ForgeReviewActionResponseSchema,
+  ForgeListThreadsResponseSchema,
   CheckoutForgeGetCheckDetailsResponseSchema,
   CheckoutGithubGetCheckDetailsResponseSchema,
   CheckoutPrStatusResponseSchema,

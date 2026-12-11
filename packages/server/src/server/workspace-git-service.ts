@@ -251,6 +251,7 @@ export interface WorkspaceGitRuntimeSnapshot {
       isDraft?: boolean;
       mergeable?: PullRequestMergeable;
       checks?: PullRequestCheck[];
+      pluginReview?: import("@getpaseo/protocol/messages").PluginReviewStatus;
       checksStatus?: "none" | "pending" | "success" | "failure";
       reviewDecision?: "approved" | "changes_requested" | "pending" | null;
       forgeSpecific?: ForgeSpecificStatusFacts;
@@ -4264,7 +4265,8 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
             snapshot.forge = buildForgeSnapshotFromStatus(review, checkout.forge);
             snapshot.forge.actions = service.actions?.filter(
               (action) =>
-                action !== "create" || Boolean(status.baseRef && status.baseRef !== status.branch),
+                (action !== "create" && action !== "createDraft") ||
+                Boolean(status.baseRef && status.baseRef !== status.branch),
             );
           } catch (error) {
             snapshot.forge = {

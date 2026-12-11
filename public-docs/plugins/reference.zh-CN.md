@@ -661,8 +661,23 @@ VCS 提供程序在 `detect(cwd)` 的返回值中指定该 ID，即可为工作�
 从 `@getpaseo/plugin/server` 导入并实现 `ForgeProviderRegistration`。Paseo 通过 `cwd` 传入工作副本根目录，通过 `head` 传入当前分支。
 `getCurrentPullRequest({ cwd, head })` 返回 `ForgePullRequest`。如果该分支没有拉取请求，返回 `null`。评审链接须使用 HTTP 或 HTTPS。
 
-只读适配器只需实现查询。如需启用 **Create PR**，请实现 `createPullRequest({ cwd, head, base, title, body })` 并返回 `{ number, url }`。
-VCS 提供程序须报告与当前分支不同的 `baseRef`。从面板创建拉取请求时，初始标题为当前分支名。创建成功后，查询应返回新建的拉取请求。
+每次查询都返回当前评审迭代的完整快照。同一拉取请求的 `number` 在各次迭代中保持不变。
+如果服务提供这些信息，可返回 `iterationId`、`reviewDecision`、`mergeable` 和 `checks`。
+空数组表示没有检查项，省略 `checks` 或返回 `null` 表示无法获取检查数据。
+检查项可包含网页链接。要在面板内提供详情，请返回数值类型的 `checkRunId`，并实现 `getCheckDetails({ cwd, prNumber, checkRunId })`。
+
+如需启用 **Create PR**，请实现 `createPullRequest({ cwd, head, base, title, body })` 并返回 `{ number, url }`。
+VCS 提供程序须报告与当前分支不同的 `baseRef`。从面板创建拉取请求时，初始标题为当前分支名。设定 `supportsDraftCreation` 后，面板可传入 `draft: true` 创建草稿。
+实现 `publish` 可发布草稿或标记了 `hasUnpublishedChanges: true` 的迭代。仅发布传入的迭代，拒绝过期目标。
+
+可分别实现 `merge`、`enableAutoMerge` 和 `disableAutoMerge`。通过 `mergeMethods` 和 `autoMergeMethods`
+列出用户可选的合并方式。如果方式由服务决定，请省略相应列表。启用自动合并后，查询应返回
+`autoMergeEnabled: true`，合并完成后再返回 `state: "merged"`。
+
+实现 `listThreads({ cwd, prNumber, cursor })` 即可展示只读讨论。每页返回完整讨论串，包含作者、回复、解决状态，
+以及下一页的游标 `nextCursor`，末页传 `null`。行内讨论串还包含文件路径、基准或修改侧、包含两端的行号范围和原始
+`iterationId`。映射回复时保留原始讨论串和迭代的标识符。按需实现 `comment`、`reply`、`resolve`。
+写入失败或服务拒绝操作时抛出异常。面板将显示错误，由用户决定是否重试。
 
 ## worktree 管理器 {#worktree-managers}
 

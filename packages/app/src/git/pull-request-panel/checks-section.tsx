@@ -15,6 +15,7 @@ import { summarizeChecks, type ChecksGroup } from "./checks-summary";
 import { canAddPullRequestCheckLogsToChat } from "./context-attachment";
 import type { PrPaneCheck } from "./data";
 import { foregroundMutedColorMapping, sectionKitStyles } from "./section-kit";
+import { PluginCheckDetails } from "./plugin-review";
 import { useCheckGroupState } from "./check-group-state";
 
 const ThemedChevronDown = withUnistyles(ChevronDown);
@@ -48,6 +49,7 @@ export function getCheckIdentity(check: PrPaneCheck): string {
 }
 
 interface ChecksSectionProps {
+  unavailable?: boolean;
   checks: readonly PrPaneCheck[];
   open: boolean;
   onToggle: () => void;
@@ -62,6 +64,7 @@ interface ChecksSectionProps {
  */
 export function ChecksSection({
   checks,
+  unavailable,
   open,
   onToggle,
   attachEnabled,
@@ -72,6 +75,12 @@ export function ChecksSection({
   const summary = useMemo(() => summarizeChecks(checks, t), [checks, t]);
   const { collapsedGroups, toggle: handleToggleGroup } = useCheckGroupState();
 
+  if (unavailable)
+    return (
+      <Text style={sectionKitStyles.emptyText}>
+        {t("panels.pullRequest.review.checksUnavailable")}
+      </Text>
+    );
   return (
     <View testID="pr-pane-checks">
       <Pressable
@@ -157,13 +166,15 @@ function CheckGroup({
         : group.checks.map((check) => {
             const checkKey = getCheckIdentity(check);
             return (
-              <CheckRow
-                key={checkKey}
-                check={check}
-                attachEnabled={attachEnabled}
-                isAddingLogsToChat={loadingCheckKeys.has(checkKey)}
-                onAddLogsToChat={onAddLogsToChat}
-              />
+              <View key={checkKey}>
+                <CheckRow
+                  check={check}
+                  attachEnabled={attachEnabled}
+                  isAddingLogsToChat={loadingCheckKeys.has(checkKey)}
+                  onAddLogsToChat={onAddLogsToChat}
+                />
+                <PluginCheckDetails checkRunId={check.detailRef?.checkRunId} />
+              </View>
             );
           })}
     </View>

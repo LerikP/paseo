@@ -1040,6 +1040,7 @@ export class CheckoutSession {
       let body = msg.body?.trim() ?? "";
 
       const { service } = await this.requireForgeService(cwd);
+      requireCreationMode(service, msg.draft);
       if (!service.actions && (!title || !body)) {
         const generated = await this.gitMetadataGenerator.generatePullRequestText(cwd, msg.baseRef);
         if (!title) title = generated.title;
@@ -1055,6 +1056,7 @@ export class CheckoutSession {
           throw new Error("The checkout needs a head and a base branch to create a change request");
         result = await service.createPullRequest({
           cwd: vcs.root,
+          draft: msg.draft,
           title: title || head,
           body,
           head,
@@ -1089,6 +1091,75 @@ export class CheckoutSession {
           error: toCheckoutError(error),
           requestId,
         },
+      });
+    }
+  }
+
+  private async reviewTarget(target: { cwd: string; forge: string; prNumber: number }) {
+    const { forge, service } = await this.requireForgeService(target.cwd);
+    const snapshot = await this.workspaceGitService.getSnapshot(target.cwd, {
+      force: true,
+      includeForge: true,
+      reason: "review-target",
+    });
+    const pr = snapshot.forge.pullRequest;
+    if (
+      forge !== target.forge ||
+      snapshot.forge.forge !== forge ||
+      !snapshot.vcs ||
+      pr?.number !== target.prNumber
+    )
+      throw new Error("The current pull request has changed");
+    return { service, root: snapshot.vcs.root, pr };
+  }
+
+  async handleReviewAction(
+    msg: Extract<SessionInboundMessage, { type: "checkout.forge.apply_review_action.request" }>,
+  ) {
+    const { cwd, prNumber, action, requestId } = msg;
+    let error = null;
+    try {
+      const { service, root, pr } = await this.reviewTarget(msg);
+      if (!service.applyReviewAction) throw new Error("Forge does not support review actions");
+      if (
+        action.kind === "publish" ||
+        action.kind === "merge" ||
+        action.kind === "enableAutoMerge"
+      ) {
+        if (pr.state !== "open" || action.iterationId !== pr.pluginReview?.iterationId)
+          throw new Error("The current review iteration has changed");
+        if (action.kind === "publish" && !pr.isDraft && !pr.pluginReview?.hasUnpublishedChanges)
+          throw new Error("There are no unpublished changes");
+      }
+      await service.applyReviewAction({ cwd: root, prNumber, action });
+      await this.gitMutation.notifyGitMutation(cwd, "forge-review-action", {
+        invalidateForge: true,
+      });
+    } catch (cause) {
+      error = toCheckoutError(cause);
+    }
+    this.host.emit({
+      type: "checkout.forge.apply_review_action.response",
+      payload: { requestId, error },
+    });
+  }
+
+  async handleListThreads(
+    msg: Extract<SessionInboundMessage, { type: "checkout.forge.list_threads.request" }>,
+  ) {
+    const { requestId, prNumber, cursor } = msg;
+    try {
+      const { service, root } = await this.reviewTarget(msg);
+      if (!service.listDiscussionThreads) throw new Error("Forge does not support discussions");
+      const page = await service.listDiscussionThreads({ cwd: root, prNumber, cursor });
+      this.host.emit({
+        type: "checkout.forge.list_threads.response",
+        payload: { requestId, page, error: null },
+      });
+    } catch (cause) {
+      this.host.emit({
+        type: "checkout.forge.list_threads.response",
+        payload: { requestId, page: null, error: toCheckoutError(cause) },
       });
     }
   }
@@ -1409,9 +1480,17 @@ export class CheckoutSession {
           "Check details request must address a check by checkRunId or workflowRunId",
         );
       }
-      const { service } = await this.requireForgeService(cwd);
+      const { service, forge } = await this.requireForgeService(cwd);
+      let checkCwd = cwd;
+      if (service.actions) {
+        if (!changeRequestNumber) throw new Error("Missing pull request number");
+        const { root, pr } = await this.reviewTarget({ cwd, forge, prNumber: changeRequestNumber });
+        if (!checkRunId || !pr.checks?.some((check) => check.checkRunId === checkRunId))
+          throw new Error("Check does not belong to the current review");
+        checkCwd = root;
+      }
       const details = await service.getCheckDetails({
-        cwd,
+        cwd: checkCwd,
         repoOwner,
         repoName,
         checkRunId,
@@ -1561,6 +1640,11 @@ type PullRequestTimelinePayload = Extract<
   { type: "pull_request_timeline_response" }
 >["payload"];
 type PullRequestTimelinePayloadItem = PullRequestTimelinePayload["items"][number];
+
+function requireCreationMode(service: ForgeService, draft?: boolean) {
+  if (draft && !service.actions?.includes("createDraft"))
+    throw new Error("Forge does not support draft creation");
+}
 
 function isValidPullRequestTimelineIdentity(options: {
   prNumber: number;
