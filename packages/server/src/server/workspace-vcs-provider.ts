@@ -27,6 +27,7 @@ import type {
 /** Operations bound to the checkout and plugin process that claimed it. */
 export interface WorkspaceVcsProvider extends CheckoutCommands {
   checkout: WorkspaceVcsCheckout;
+  workingCopyRoot?: string;
   openWorkingCopy?(projectRoot: string): Promise<WorkspaceVcsProvider | null>;
   workingCopyState?(path: string): Promise<{ state: VcsWorkingCopyState; projectRoot?: string }>;
   createWorkingCopy?(options: VcsWorkingCopyCreateOptions): Promise<void | VcsWorkingCopyProject>;

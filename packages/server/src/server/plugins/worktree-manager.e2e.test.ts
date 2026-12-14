@@ -467,6 +467,7 @@ test("opens the provider project root and retains the backing copy across restar
       });
       expect(created.error).toBeNull();
       const copy = await readFile(path.join(source, branch), "utf8");
+      expect(copy).toBe(path.join(temp, "copies", branch));
       const project = path.join(copy, "apps", "editor");
       expect(created.workspace).toMatchObject({
         workspaceDirectory: project,
@@ -542,8 +543,20 @@ test("rejects invalid provider project roots and rolls back a failed workspace r
     expect((await client.installDirectoryPlugin(foreign)).status).toBe("running");
     const create = (branchName: string) =>
       client.createWorkspace({
-        source: { kind: "worktree", cwd: source, branchName, baseBranch: "main" },
+        source: {
+          kind: "worktree",
+          cwd: source,
+          branchName,
+          baseBranch: "main",
+        },
       });
+    const target = path.join(temp, "copies", "same-name");
+    const attempts = await Promise.all([create("same-name"), create("same_name")]);
+    expect(attempts.filter((attempt) => !attempt.error)).toHaveLength(1);
+    expect(attempts.find((attempt) => attempt.error)?.error).toContain(
+      `Worktree already exists: ${target}`,
+    );
+    expect((await create("same-name")).error).toContain(`Worktree already exists: ${target}`);
     for (const [branch, reason] of [
       ["outside", "Invalid project root"],
       ["relative", "Invalid project root"],
@@ -927,6 +940,7 @@ async function nestedWorkingCopyFixture(explicitOnly = false) {
       const project = copy => path.join(copy, "apps", "editor");
       const marker = copy => path.join(copy, "branch");
       server.registerVcsProvider({
+        workingCopyRoot: ${JSON.stringify(path.join(temp, "copies"))},
         detect(cwd) {
           return ${explicitOnly} ? null : this.openProject(cwd, cwd === path.join(source,"selected") ? source : cwd);
         },
@@ -943,9 +957,11 @@ async function nestedWorkingCopyFixture(explicitOnly = false) {
           const state = existsSync(path.join(copy, "offline")) ? "disconnected" : "connected";
           if (existsSync(path.join(copy, "changed")) || readFileSync(marker(copy), "utf8") === "conflicting")
             return { state, projectRoot: path.join(copy, "other") };
-          return readFileSync(marker(copy), "utf8") === "lost" ? { state, projectRoot: project(copy) } : state;
+          return readFileSync(marker(copy), "utf8") === "lost" || path.basename(copy) === "same-name"
+            ? { state, projectRoot: project(copy) } : state;
         },
-        createWorkingCopy(root, {path: copy, branch, sourceProjectDirectory}) {
+        async createWorkingCopy(root, {path: copy, branch, sourceProjectDirectory}) {
+          if (path.basename(copy) === "same-name") await new Promise(resolve => setTimeout(resolve, 200));
           if (["returned", "lost"].includes(branch) && sourceProjectDirectory !== path.join(source, "selected"))
             throw new Error("Wrong selected project");
           mkdirSync(copy);

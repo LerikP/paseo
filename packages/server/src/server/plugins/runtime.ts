@@ -102,6 +102,10 @@ const vcsBranchesSchema = BranchSuggestionsResponseSchema.shape.payload.shape.br
 const vcsCheckoutSchema = z
   .object({
     root: z.string().refine((value) => path.isAbsolute(value), "Expected absolute checkout root"),
+    workingCopyRoot: z
+      .string()
+      .refine(path.isAbsolute, "Expected absolute working copy root")
+      .optional(),
     capabilities: z.array(z.string()),
     forge: z.string().min(1).optional(),
   })
@@ -1013,8 +1017,9 @@ export class PluginRuntime {
         }
         return result;
       };
-      const checkout = await detect(plugin);
-      if (!checkout) continue;
+      const detected = await detect(plugin);
+      if (!detected) continue;
+      const { workingCopyRoot, ...checkout } = detected;
       let owner = plugin;
       const invoke = async (request: VcsInvocation) => {
         const current = this.plugins.get(plugin.id);
@@ -1036,6 +1041,7 @@ export class PluginRuntime {
         checkout.capabilities.includes("workingCopyState") &&
         checkout.capabilities.includes(operation);
       return {
+        workingCopyRoot,
         workingCopyState: supports("workingCopyState")
           ? async (target) =>
               WorkingCopyInspectionSchema.parse(

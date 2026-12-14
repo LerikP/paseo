@@ -1576,6 +1576,7 @@ async function detectVcsCheckout(
   ] as const;
   return {
     ...checkout,
+    workingCopyRoot: provider.workingCopyRoot,
     capabilities: operations.filter((key) => typeof provider[key] === "function"),
   };
 }

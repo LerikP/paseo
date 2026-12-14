@@ -53,6 +53,8 @@ export interface VcsWorkingCopyCreateOptions {
 }
 
 export interface VcsProviderRegistration {
+  /** Absolute parent for new working copies. Paseo uses the slug without a UUID and rejects collisions. */
+  workingCopyRoot?: string;
   /** Inspect provider-owned state, including copies whose directory is unmounted. */
   workingCopyState?(
     root: string,

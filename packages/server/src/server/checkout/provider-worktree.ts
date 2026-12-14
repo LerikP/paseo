@@ -95,24 +95,33 @@ async function verifyCreatedProject(
   return verifyProviderWorktree(providerId, root, resolveProvider);
 }
 
+// Otherwise lost-reply recovery can mistake another concurrent create for our own.
+const pendingCopies = new Set<string>();
+
 async function createProviderWorkingCopy(
   create: NonNullable<WorkspaceVcsProvider["createWorkingCopy"]>,
   inspect: InspectWorkingCopy,
   options: VcsWorkingCopyCreateOptions,
 ) {
   const { path } = options;
-  if ((await inspect(path)).state !== "missing")
-    throw new Error(`The provider already has a working copy at ${path}`);
-  const { reply, inspection } = await verifyWorkingCopyMutation(inspect, path, "connected", () =>
-    create(options),
-  );
-  if (
-    reply &&
-    inspection.projectRoot &&
-    !areEquivalentPaths(reply.projectRoot, inspection.projectRoot)
-  )
-    throw new Error(`The provider reported conflicting project roots for ${path}`);
-  return reply?.projectRoot ?? inspection.projectRoot;
+  if (pendingCopies.has(path)) throw new Error(`Worktree already exists: ${path}`);
+  pendingCopies.add(path);
+  try {
+    if ((await inspect(path)).state !== "missing")
+      throw new Error(`The provider already has a working copy at ${path}`);
+    const { reply, inspection } = await verifyWorkingCopyMutation(inspect, path, "connected", () =>
+      create(options),
+    );
+    if (
+      reply &&
+      inspection.projectRoot &&
+      !areEquivalentPaths(reply.projectRoot, inspection.projectRoot)
+    )
+      throw new Error(`The provider reported conflicting project roots for ${path}`);
+    return reply?.projectRoot ?? inspection.projectRoot;
+  } finally {
+    pendingCopies.delete(path);
+  }
 }
 
 async function prepareCreateRequest(
@@ -152,10 +161,21 @@ async function initialCreateRequest(
     ? undefined
     : (input.refName ?? input.baseBranch ?? (await provider.status())?.baseRef);
   if (!switching && !baseRef) throw new Error("Select a base for the isolated workspace");
-  const baseDir = resolvePaseoWorktreesBaseRoot(input);
+  const { workingCopyRoot } = provider;
+  if (workingCopyRoot && !slug) throw new Error("Choose a non-empty worktree slug");
+  const baseDir = workingCopyRoot ?? resolvePaseoWorktreesBaseRoot(input);
   await mkdir(baseDir, { recursive: true });
-  const directory = join(await realpath(baseDir), `${slug}-${randomUUID()}`);
-  const placement = { repoRoot: root, sourceCheckout: root, path: directory, branch, slug };
+  const directory = join(
+    await realpath(baseDir),
+    workingCopyRoot ? slug : `${slug}-${randomUUID()}`,
+  );
+  const placement = {
+    repoRoot: root,
+    sourceCheckout: root,
+    path: directory,
+    branch,
+    slug,
+  };
   const initial: PluginWorktreeCreateRequest =
     baseRef === undefined
       ? { ...placement, kind: "checkout-branch" }
