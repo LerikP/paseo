@@ -213,7 +213,6 @@ import { withTimeout } from "../utils/promise-timeout.js";
 import { isHostnameAllowed, type HostnamesConfig } from "./hostnames.js";
 import {
   createRequireBearerMiddleware,
-  isLocalSocketRequest,
   resolveAgentMcpCaller,
   type DaemonAuthConfig,
 } from "./auth.js";
@@ -400,7 +399,6 @@ export interface PaseoDaemonConfig {
   plugins?: Record<string, PluginSource>;
   pluginRegistries?: PluginRegistries;
   pluginRegistryUrl?: string;
-  staticDir: string;
   mcpDebug: boolean;
   isDev?: boolean;
   agentClients: Partial<Record<AgentProvider, AgentClient>>;
@@ -763,7 +761,6 @@ async function assemblePaseoDaemon({
   });
   let relayRuntime: RelayRuntime | null = null;
 
-  const staticDir = config.staticDir;
   const downloadTokenTtlMs = config.downloadTokenTtlMs ?? 60000;
 
   const downloadTokenStore = new DownloadTokenStore({
@@ -917,9 +914,6 @@ async function assemblePaseoDaemon({
   );
 
   app.use(express.json());
-
-  // Serve static files from public directory
-  app.use("/public", express.static(staticDir));
 
   // Health check endpoint
   app.get("/api/health", (_req, res) => {
@@ -1876,7 +1870,6 @@ async function assemblePaseoDaemon({
         queryCallerAgentId: parseQueryCallerAgentId(req.query.callerAgentId),
         resolveAgentToken: (token) => agentMcpTokens.resolve(token),
         localCredential,
-        allowLocalCredential: isLocalSocketRequest(req),
         passwordHash: passwordStore.getPasswordHash(),
         verifyPassword: (token) => passwordStore.verify(token),
       });
