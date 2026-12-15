@@ -161,6 +161,28 @@ export function createWorkspaceRecoveryService(deps: {
     };
   }
 
+  async function planUnarchive(
+    workspace: PersistedWorkspaceRecord,
+  ): Promise<UnavailableRecoveryState | RecoveryPlan> {
+    const { vcs, cwd, workspaceId } = workspace;
+    if (vcs) {
+      const owner = await deps.resolveProvider?.(cwd);
+      if (
+        !owner ||
+        owner.checkout.providerId !== vcs.providerId ||
+        !areEquivalentPaths(owner.checkout.root, vcs.root)
+      ) {
+        return {
+          kind: "unavailable",
+          workspaceId,
+          reason: "workspace_directory_missing",
+          message: "The workspace is unavailable from its VCS provider.",
+        };
+      }
+    }
+    return createRecoveryPlan({ action: "unarchive", workspace });
+  }
+
   async function resolveRecovery(
     workspaceId: string,
   ): Promise<UnavailableRecoveryState | RecoveryPlan> {
@@ -188,8 +210,8 @@ export function createWorkspaceRecoveryService(deps: {
       };
     }
 
-    const project = await deps.getProject(workspace.projectId);
-    if (!project) {
+    const project = workspace.projectId ? await deps.getProject(workspace.projectId) : null;
+    if (workspace.projectId && !project) {
       return {
         kind: "unavailable",
         workspaceId,
@@ -199,21 +221,7 @@ export function createWorkspaceRecoveryService(deps: {
     }
 
     if (await deps.isDirectory(workspace.cwd)) {
-      if (workspace.vcs) {
-        const owner = await deps.resolveProvider?.(workspace.cwd);
-        if (
-          !owner ||
-          owner.checkout.providerId !== workspace.vcs.providerId ||
-          !areEquivalentPaths(owner.checkout.root, workspace.vcs.root)
-        )
-          return {
-            kind: "unavailable",
-            workspaceId,
-            reason: "workspace_directory_missing",
-            message: "The workspace is unavailable from its VCS provider.",
-          };
-      }
-      return createRecoveryPlan({ action: "unarchive", workspace });
+      return planUnarchive(workspace);
     }
 
     if (workspace.kind !== "worktree") {
@@ -226,8 +234,8 @@ export function createWorkspaceRecoveryService(deps: {
     }
     // COMPAT(worktreeRestoreMissingMainRepoRoot): records created before v0.1.110
     // lack placement ownership; remove the project-root fallback after 2027-01-17.
-    const sourceRepoRoot = workspace.mainRepoRoot ?? project.rootPath;
-    if (!(await deps.isDirectory(sourceRepoRoot))) {
+    const sourceRepoRoot = workspace.mainRepoRoot ?? project?.rootPath ?? null;
+    if (!sourceRepoRoot || !(await deps.isDirectory(sourceRepoRoot))) {
       return {
         kind: "unavailable",
         workspaceId,
@@ -372,7 +380,10 @@ export function createWorkspaceRecoveryService(deps: {
     }
 
     try {
-      await runGitCommand(["worktree", "prune"], { cwd: sourceRepoRoot, timeout: 30_000 });
+      await runGitCommand(["worktree", "prune"], {
+        cwd: sourceRepoRoot,
+        timeout: 30_000,
+      });
     } catch {
       // A stale worktree registration is not guaranteed; creation reports any real conflict.
     }
@@ -449,7 +460,10 @@ export function createWorkspaceRecoveryService(deps: {
     if (workspace.untrustedSource) {
       await setPaseoWorktreeUntrustedSource(recreatedWorktreePath, workspace.untrustedSource);
     }
-    return { worktreePath: recreatedWorktreePath, pluginId: restoredByPluginId };
+    return {
+      worktreePath: recreatedWorktreePath,
+      pluginId: restoredByPluginId,
+    };
   }
 
   async function recreateWorktreeCheckout(options: {
@@ -532,7 +546,11 @@ function restoreTargetFromWorktreeSource(
   if (source.kind === "restore-commit") {
     return { type: "commit", commit: source.commit };
   }
-  return { type: "from-base", branch: source.branchName, baseRef: source.baseRef };
+  return {
+    type: "from-base",
+    branch: source.branchName,
+    baseRef: source.baseRef,
+  };
 }
 
 async function resolveRestoredBranchBase(
@@ -577,7 +595,11 @@ function parseWorkspaceHead(
 function createRecoveryPlan(
   input:
     | { action: "unarchive"; workspace: PersistedWorkspaceRecord }
-    | { action: "restore"; workspace: PersistedWorkspaceRecord; sourceRepoRoot: string },
+    | {
+        action: "restore";
+        workspace: PersistedWorkspaceRecord;
+        sourceRepoRoot: string;
+      },
 ): RecoveryPlan {
   const checkout = parseWorkspaceHead(input.workspace);
   const state = {

@@ -1,11 +1,15 @@
-import { switchGitBranch } from "../../checkout/git-provider.js";
 import type pino from "pino";
 import { getErrorMessage } from "@getpaseo/protocol/error-utils";
 import {
+  checkoutResolvedBranch,
   type CheckoutExistingBranchResult,
   type GitMutationRefreshReason,
 } from "../../../utils/checkout-git.js";
 import { runGitCommand } from "../../../utils/run-git-command.js";
+import {
+  resolveManagedWorkspaceScopeAsync,
+  withManagedGitDiscoveryCeiling,
+} from "../../../utils/managed-workspace.js";
 import type { WorkspaceGitService } from "../../workspace-git-service.js";
 import { assertSafeGitRef as assertWorktreeSafeGitRef } from "../../worktree-session.js";
 
@@ -42,8 +46,12 @@ type GitMutationGitSource = Pick<
 export function createGitMutationService(deps: {
   workspaceGitService: GitMutationGitSource;
   logger: pino.Logger;
+  paseoHome?: string;
 }): GitMutationService {
-  const { workspaceGitService, logger } = deps;
+  const { workspaceGitService, logger, paseoHome } = deps;
+  const runGit = paseoHome
+    ? withManagedGitDiscoveryCeiling(runGitCommand, paseoHome)
+    : runGitCommand;
 
   function assertSafeGitRef(ref: string, label: string): void {
     if (!/^[A-Za-z0-9._/-]+$/.test(ref)) {
@@ -53,14 +61,18 @@ export function createGitMutationService(deps: {
   }
 
   async function isWorkingTreeDirty(cwd: string): Promise<boolean> {
+    let snapshot: Awaited<ReturnType<GitMutationGitSource["getSnapshot"]>>;
     try {
-      const snapshot = await workspaceGitService.getSnapshot(cwd);
-      return snapshot.git.isDirty === true;
+      snapshot = await workspaceGitService.getSnapshot(cwd);
     } catch (error) {
       throw new Error(`Unable to inspect git status for ${cwd}: ${getErrorMessage(error)}`, {
         cause: error,
       });
     }
+    if (snapshot.git.isGit === false) {
+      throw new Error(`Not a git repository: ${cwd}`);
+    }
+    return snapshot.git.isDirty === true;
   }
 
   async function ensureCleanWorkingTree(cwd: string): Promise<void> {
@@ -92,12 +104,21 @@ export function createGitMutationService(deps: {
 
   return {
     async checkoutExistingBranch(cwd, branch) {
-      const result = await switchGitBranch(
+      assertSafeGitRef(branch, "branch");
+      const resolution = await workspaceGitService.validateBranchRef(cwd, branch);
+      if (resolution.kind === "not-found") {
+        throw new Error(`Branch not found: ${branch}`);
+      }
+      await ensureCleanWorkingTree(cwd);
+      const context =
+        paseoHome && (await resolveManagedWorkspaceScopeAsync(cwd, paseoHome))
+          ? { paseoHome }
+          : undefined;
+      const result = await checkoutResolvedBranch({
         cwd,
-        branch,
-        (dir, ref) => workspaceGitService.validateBranchRef(dir, ref),
-        ensureCleanWorkingTree,
-      );
+        resolution,
+        ...(context ? { context } : {}),
+      });
       await notifyGitMutation(cwd, "switch-branch", { invalidateForge: true });
       return result;
     },
@@ -122,7 +143,7 @@ export function createGitMutationService(deps: {
       // remote-tracking ref or branch.autoSetupMerge asks for inheritance, and every later
       // push then reads that upstream and lands the work on the default branch. The worktree
       // path makes the same promise with `git worktree add -b <branch> --no-track <base>`.
-      await runGitCommand(["checkout", "-b", newBranchName, "--no-track", baseBranch], {
+      await runGit(["checkout", "-b", newBranchName, "--no-track", baseBranch], {
         cwd,
         timeout: 120_000,
       });

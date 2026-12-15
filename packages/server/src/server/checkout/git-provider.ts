@@ -44,11 +44,11 @@ export function createGitVcsProvider(
     renameBranch: renameGitBranch,
     commitFile: (cwd, sha, path, signal?: AbortSignal) =>
       readGitCommitFile({ cwd, sha, path, signal }),
-    discard: discardChanges,
-    setStaged: setCheckoutPathsStaged,
-    commit: commitChanges,
+    discard: (cwd, paths) => discardChanges(cwd, paths, context),
+    setStaged: (cwd, paths, staged) => setCheckoutPathsStaged(cwd, paths, staged, context),
+    commit: (cwd, options) => commitChanges(cwd, options, context),
     push: (cwd) => pushCurrentBranch(cwd, undefined, context),
-    pull: (cwd) => pullCurrentBranch(cwd),
+    pull: (cwd) => pullCurrentBranch(cwd, undefined, context),
   } satisfies VcsProviderRegistration;
   return { ...registration, openComparison: listComparison };
 }

@@ -2501,11 +2501,11 @@ Workspace snapshot fields:
 | Field                | Type                                                                           |
 | -------------------- | ------------------------------------------------------------------------------ |
 | `id`                 | `string`                                                                       |
-| `projectId`          | `string`                                                                       |
-| `projectDisplayName` | `string`                                                                       |
-| `projectRootPath`    | `string`                                                                       |
+| `projectId`          | `string \| null`                                                               |
+| `projectDisplayName` | `string \| null`                                                               |
+| `projectRootPath`    | `string \| null`                                                               |
 | `directory`          | `string`                                                                       |
-| `projectKind`        | `"git" \| "non_git" \| "directory"`                                            |
+| `projectKind`        | `"git" \| "non_git" \| "directory" \| null`                                    |
 | `kind`               | `"directory" \| "local_checkout" \| "checkout" \| "worktree"`                  |
 | `name`               | `string`                                                                       |
 | `title`              | `string \| null`                                                               |
@@ -2515,6 +2515,8 @@ Workspace snapshot fields:
 | `diffStat`           | `{ additions: number; deletions: number } \| null`                             |
 | `parentWorkspace`    | `WorkspaceRef \| null`                                                         |
 | `metadata`           | `Readonly<Record<string, JsonValue>>`                                          |
+
+A workspace can belong to no project. Its `project` ref and `project*` fields are then `null`.
 
 Agent snapshot fields:
 

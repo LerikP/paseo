@@ -23,6 +23,7 @@ import type {
   WorkspaceRegistry,
 } from "./workspace-registry.js";
 import { createRealpathAwarePathMatcher, isRealpathInsideRoot } from "../utils/path.js";
+import { resolveManagedWorkspaceScope } from "../utils/managed-workspace.js";
 import { runWithGitCommandPriority } from "../utils/run-git-command.js";
 import {
   readPaseoWorktreeMetadata,
@@ -39,6 +40,7 @@ export type ActiveWorkspaceRef = Pick<
   PersistedWorkspaceRecord,
   "workspaceId" | "cwd" | "kind" | "worktreeRoot" | "isPaseoOwnedWorktree" | "mainRepoRoot"
 > & {
+  isPaseoOwnedDirectory?: boolean;
   vcs?: PersistedWorkspaceRecord["vcs"];
   worktreeManagerPluginId?: string | null;
   untrustedSource?: PersistedWorkspaceRecord["untrustedSource"];
@@ -101,6 +103,7 @@ export interface ArchiveByScopeRequest {
   scope: ArchiveScope;
   force?: boolean;
   requestId: string;
+  actorAgentId?: string;
   // Aborting cancels the archive at its next checkpoint. Removing the worktree directory is the
   // point of no return: once it starts the archive completes.
   signal?: AbortSignal;
@@ -231,8 +234,9 @@ async function archiveByScopeWithPriority(
         targetWorkspaceIds,
         {
           requestId: request.requestId,
-          checkpoint: removedDirectory ? () => {} : checkpoint,
+          checkpoint,
           archivedAt,
+          ...(request.actorAgentId ? { actorAgentId: request.actorAgentId } : {}),
         },
       );
       if (!removedDirectory) checkpoint();
@@ -245,7 +249,11 @@ async function archiveByScopeWithPriority(
           });
         } catch (error) {
           dependencies.sessionLogger?.warn(
-            { err: error, cwd: target.backing.mainRepoRoot, requestId: request.requestId },
+            {
+              err: error,
+              cwd: target.backing.mainRepoRoot,
+              requestId: request.requestId,
+            },
             "Failed to force-refresh workspace git snapshot after archiving",
           );
         }
@@ -258,7 +266,11 @@ async function archiveByScopeWithPriority(
       ) {
         const removal = await maybeRemoveDirectory(
           dependencies,
-          { requestId: request.requestId, force: request.force ?? false, checkpoint },
+          {
+            requestId: request.requestId,
+            force: request.force ?? false,
+            checkpoint,
+          },
           target,
           archivedWorkspaceIds,
         );
@@ -478,6 +490,21 @@ async function resolveWorkspaceBackingDirectory(
 ): Promise<BackingDirectory> {
   const worktreeManagerPluginId = workspace.worktreeManagerPluginId ?? null;
   const untrustedSource = workspace.untrustedSource ?? null;
+  if (
+    workspace.isPaseoOwnedDirectory ||
+    resolveManagedWorkspaceScope(workspace.cwd, dependencies.paseoHome)
+  ) {
+    return {
+      path: resolve(workspace.cwd),
+      isPaseoOwnedWorktree: false,
+      expectsPaseoOwnership: false,
+      registryProven: false,
+      mainRepoRoot: null,
+      paseoWorktreesRoot: null,
+      worktreeManagerPluginId: null,
+      untrustedSource: null,
+    };
+  }
   if (workspace.isPaseoOwnedWorktree === false) {
     return {
       path: resolve(workspace.worktreeRoot ?? workspace.cwd),
@@ -534,6 +561,18 @@ async function resolveBackingDirectory(
   cwd: string,
   dependencies: Pick<ArchiveDependencies, "paseoHome" | "paseoWorktreesBaseRoot">,
 ): Promise<BackingDirectory> {
+  if (resolveManagedWorkspaceScope(cwd, dependencies.paseoHome)) {
+    return {
+      path: resolve(cwd),
+      isPaseoOwnedWorktree: false,
+      expectsPaseoOwnership: false,
+      registryProven: false,
+      mainRepoRoot: null,
+      paseoWorktreesRoot: null,
+      worktreeManagerPluginId: null,
+      untrustedSource: null,
+    };
+  }
   const options = {
     paseoHome: dependencies.paseoHome,
     worktreesRoot: dependencies.paseoWorktreesBaseRoot,
@@ -558,6 +597,7 @@ async function archiveTargetRecords(
     requestId: string;
     checkpoint: () => void;
     archivedAt: string;
+    actorAgentId?: string;
   },
 ): Promise<{ archivedAgents: Set<string>; archivedWorkspaceIds: string[] }> {
   const archivedAgents = new Set<string>();
@@ -569,6 +609,7 @@ async function archiveTargetRecords(
         dependencies,
         workspaceId,
         options.archivedAt,
+        options.actorAgentId ? { actorAgentId: options.actorAgentId } : undefined,
       );
       // Agents and terminals are down, the record is not: an abort here leaves the workspace
       // listed, and cancellation restores agents carrying this operation stamp.
@@ -740,7 +781,10 @@ async function resolveCheckoutTeardownPlan(
     (await readPaseoWorktreeMetadata(backing.path).catch(() => null))?.untrustedSource ?? null;
   const checkoutUntrusted = Boolean(backing.untrustedSource || metadataUntrustedSource);
   const teardownGate = checkoutUntrusted
-    ? { allowed: [] as Array<{ workspaceId: string; cwd: string }>, blockedSource: null }
+    ? {
+        allowed: [] as Array<{ workspaceId: string; cwd: string }>,
+        blockedSource: null,
+      }
     : await filterAllowedTeardownTargets(dependencies, teardownTargets, checkoutWorkspaceIds);
   const untrustedSourceToPersist =
     teardownTargets.length === 0 || metadataUntrustedSource
@@ -812,6 +856,7 @@ export async function archiveWorkspaceContents(
   dependencies: ArchiveWorkspaceContentsDependencies,
   workspaceId: string,
   archivedAt = new Date().toISOString(),
+  options?: { actorAgentId?: string },
 ): Promise<Set<string>> {
   const archivedAgents = new Set<string>();
 
@@ -844,11 +889,19 @@ export async function archiveWorkspaceContents(
   ];
   const [agentResults, [terminalResult]] = await Promise.all([
     Promise.allSettled(
-      agentIdsToArchive.map((agentId) =>
-        dependencies.agentManager.getAgent(agentId)
-          ? dependencies.agentManager.archiveAgent(agentId, archivedAt)
-          : dependencies.agentManager.archiveSnapshot(agentId, archivedAt),
-      ),
+      agentIdsToArchive.map((agentId) => {
+        const archiveOptions = options?.actorAgentId
+          ? { actorAgentId: options.actorAgentId }
+          : undefined;
+        if (dependencies.agentManager.getAgent(agentId)) {
+          return archiveOptions
+            ? dependencies.agentManager.archiveAgent(agentId, archivedAt, archiveOptions)
+            : dependencies.agentManager.archiveAgent(agentId, archivedAt);
+        }
+        return archiveOptions
+          ? dependencies.agentManager.archiveSnapshot(agentId, archivedAt, archiveOptions)
+          : dependencies.agentManager.archiveSnapshot(agentId, archivedAt);
+      }),
     ),
     Promise.allSettled([dependencies.killTerminalsForWorkspace(workspaceId)]),
   ]);

@@ -53,7 +53,16 @@ import {
   ForgeCommandError,
 } from "../services/forge-cli-command.js";
 import type { CheckoutReadSession } from "./checkout-read-session.js";
-import { areEquivalentPaths, normalizePathForComparison } from "./path.js";
+import {
+  areEquivalentPaths,
+  getRealpathAwareRelativePathAsync,
+  isRealpathInsideRootAsync,
+  normalizePathForComparison,
+} from "./path.js";
+import {
+  withManagedGitDiscoveryCeiling,
+  resolveManagedWorkspaceScopeAsync,
+} from "./managed-workspace.js";
 import { parseGitRevParsePath, resolveGitRevParsePath } from "./git-rev-parse-path.js";
 import { runGitCommand, type RunGitCommand } from "./run-git-command.js";
 import { readGitFileContents, readGitFileContentAtRef } from "./git-file-contents.js";
@@ -533,26 +542,30 @@ export interface CheckoutResolvedBranchInput {
   cwd: string;
   resolution: BranchCheckoutResolution;
   requestedBranch?: string;
+  context?: CheckoutContext;
 }
 
 export async function checkoutResolvedBranch(
   input: CheckoutResolvedBranchInput,
 ): Promise<CheckoutExistingBranchResult> {
-  const { cwd, resolution } = input;
+  const { cwd, resolution, context } = input;
+  const runGit = getRunGitCommand(context);
 
   switch (resolution.kind) {
     case "local": {
-      const { stdout } = await runGitCommand(["rev-parse", "--abbrev-ref", "HEAD"], { cwd });
+      const { stdout } = await runGit(["rev-parse", "--abbrev-ref", "HEAD"], {
+        cwd,
+      });
       const current = stdout.trim();
       if (current === resolution.name) {
         return { source: "local" };
       }
 
-      await runGitCommand(["checkout", resolution.name], { cwd });
+      await runGit(["checkout", resolution.name], { cwd });
       return { source: "local" };
     }
     case "remote-only":
-      await runGitCommand(["checkout", "-b", resolution.name, "--track", resolution.remoteRef], {
+      await runGit(["checkout", "-b", resolution.name, "--track", resolution.remoteRef], {
         cwd,
       });
       return { source: "remote" };
@@ -653,7 +666,11 @@ async function tryResolveMergeBase(cwd: string, baseRef: string): Promise<string
   }
 }
 
-type FileStat = { additions: number; deletions: number; isBinary: boolean } | null;
+type FileStat = {
+  additions: number;
+  deletions: number;
+  isBinary: boolean;
+} | null;
 
 // Parsed patches need a stable wire format regardless of terminal presentation settings.
 export const GIT_PATCH_FORMAT_ARGS = [
@@ -832,8 +849,14 @@ async function getTrackedDiffTexts(input: {
   // Bound oversized output without letting one large file hide its neighbors.
   const middle = Math.ceil(input.paths.length / 2);
   return [
-    ...(await getTrackedDiffTexts({ ...input, paths: input.paths.slice(0, middle) })),
-    ...(await getTrackedDiffTexts({ ...input, paths: input.paths.slice(middle) })),
+    ...(await getTrackedDiffTexts({
+      ...input,
+      paths: input.paths.slice(0, middle),
+    })),
+    ...(await getTrackedDiffTexts({
+      ...input,
+      paths: input.paths.slice(middle),
+    })),
   ];
 }
 
@@ -916,6 +939,7 @@ export interface CheckoutStatusGitNonPaseo {
   // Push has nowhere to send the branch.
   pushRemote: string | null;
   firstPushRemote: string | null;
+  worktreeRelativeCwd: string | null;
   remoteUrl: string | null;
   isPaseoOwnedWorktree: false;
 }
@@ -940,6 +964,7 @@ export interface CheckoutStatusGitPaseo {
   pullRemote: string | null;
   pushRemote: string | null;
   firstPushRemote: string | null;
+  worktreeRelativeCwd: string | null;
   remoteUrl: string | null;
   isPaseoOwnedWorktree: true;
 }
@@ -1014,7 +1039,10 @@ function isNotGitRepositoryError(error: unknown): boolean {
 }
 
 function getRunGitCommand(context?: CheckoutContext): RunGitCommand {
-  return context?.runGitCommand ?? runGitCommand;
+  const baseRunGit = context?.runGitCommand ?? runGitCommand;
+  return context?.paseoHome
+    ? withManagedGitDiscoveryCeiling(baseRunGit, context.paseoHome)
+    : baseRunGit;
 }
 
 async function requireGitRepo(cwd: string, context?: CheckoutContext): Promise<void> {
@@ -1028,9 +1056,9 @@ async function requireGitRepo(cwd: string, context?: CheckoutContext): Promise<v
   }
 }
 
-async function requireGitWorktreeRoot(cwd: string): Promise<string> {
+async function requireGitWorktreeRoot(cwd: string, context?: CheckoutContext): Promise<string> {
   try {
-    const { stdout } = await runGitCommand(["rev-parse", "--show-toplevel"], {
+    const { stdout } = await getRunGitCommand(context)(["rev-parse", "--show-toplevel"], {
       cwd,
       envOverlay: READ_ONLY_GIT_ENV,
     });
@@ -1296,20 +1324,21 @@ export async function localBranchExists(cwd: string, branchName: string): Promis
 export async function renameCurrentBranch(
   cwd: string,
   newName: string,
+  context?: CheckoutContext,
 ): Promise<{ previousBranch: string | null; currentBranch: string | null }> {
-  const worktreeRoot = await requireGitWorktreeRoot(cwd);
+  const worktreeRoot = await requireGitWorktreeRoot(cwd, context);
 
-  const previousBranch = await getCurrentBranch(cwd);
+  const previousBranch = await getCurrentBranch(cwd, context);
   if (!previousBranch || previousBranch === "HEAD") {
     throw new Error("Cannot rename branch in detached HEAD state");
   }
 
-  await runGitCommand(["branch", "-m", newName], {
+  await getRunGitCommand(context)(["branch", "-m", newName], {
     cwd,
     timeout: 120_000,
   });
 
-  const currentBranch = await getCurrentBranch(cwd);
+  const currentBranch = await getCurrentBranch(cwd, context);
   if (currentBranch) {
     await rebindPaseoWorktreeChangeRequestHint(worktreeRoot, previousBranch, currentBranch);
   }
@@ -1330,6 +1359,9 @@ async function getPaseoWorktreeForCwd(
   cwd: string,
   options: PaseoWorktreeLookupOptions = {},
 ): Promise<PaseoWorktreeForCwd> {
+  if (await resolveManagedWorkspaceScopeAsync(cwd, options.context?.paseoHome)) {
+    return { isPaseoOwnedWorktree: false };
+  }
   // Fast-path reject: non-worktree paths do not need expensive ownership checks.
   if (!/[\\/]worktrees[\\/]/.test(cwd) && (await findPaseoWorktreeRootForCwd(cwd)) === null) {
     return { isPaseoOwnedWorktree: false };
@@ -1379,7 +1411,9 @@ export async function setCheckoutBaseBranch(input: {
   context?: CheckoutContext;
 }): Promise<string> {
   await requireGitRepo(input.cwd);
-  const ownership = await getPaseoWorktreeForCwd(input.cwd, { context: input.context });
+  const ownership = await getPaseoWorktreeForCwd(input.cwd, {
+    context: input.context,
+  });
   if (!ownership.isPaseoOwnedWorktree) throw new Error("Workspace is not a Paseo worktree");
   const candidate = await resolveBaseRefInput(input.cwd, input.baseRef);
   const worktreeRoot = await getWorktreeRoot(input.cwd);
@@ -1420,7 +1454,11 @@ async function resolveBaseRefForCwd(
   }
   const storedBaseRef = await getStoredBaseRefForCwd(cwd, context);
   if (storedBaseRef) {
-    return { storedBaseRef, resolvedBaseRef: storedBaseRef, defaultBaseRef: null };
+    return {
+      storedBaseRef,
+      resolvedBaseRef: storedBaseRef,
+      defaultBaseRef: null,
+    };
   }
   const { defaultBaseRef, baseRef } = await resolveCheckoutBase(
     cwd,
@@ -1674,11 +1712,12 @@ async function resolveGitCommonDir(cwd: string, context?: CheckoutContext): Prom
   }
 }
 
-async function abortGitPullConflictState(cwd: string): Promise<void> {
-  const gitDir = await resolveAbsoluteGitDir(cwd);
+async function abortGitPullConflictState(cwd: string, context?: CheckoutContext): Promise<void> {
+  const gitDir = await resolveAbsoluteGitDir(cwd, context);
   if (!gitDir) {
     return;
   }
+  const runGit = getRunGitCommand(context);
 
   const mergeHeadPath = resolve(gitDir, "MERGE_HEAD");
   const rebaseMergePath = resolve(gitDir, "rebase-merge");
@@ -1691,7 +1730,7 @@ async function abortGitPullConflictState(cwd: string): Promise<void> {
     )
   ) {
     try {
-      await runGitCommand(["merge", "--abort"], { cwd, timeout: 120_000 });
+      await runGit(["merge", "--abort"], { cwd, timeout: 120_000 });
     } catch {
       // ignore
     }
@@ -1708,7 +1747,7 @@ async function abortGitPullConflictState(cwd: string): Promise<void> {
     ))
   ) {
     try {
-      await runGitCommand(["rebase", "--abort"], { cwd, timeout: 120_000 });
+      await runGit(["rebase", "--abort"], { cwd, timeout: 120_000 });
     } catch {
       // ignore
     }
@@ -2056,7 +2095,11 @@ function resolveUpstreamStatus(
   }
   const ahead = Number.parseInt(tracking.track.match(/ahead (\d+)/)?.[1] ?? "0", 10);
   const behind = Number.parseInt(tracking.track.match(/behind (\d+)/)?.[1] ?? "0", 10);
-  return { state: "tracked", ref: tracking.ref, aheadBehind: { ahead, behind } };
+  return {
+    state: "tracked",
+    ref: tracking.ref,
+    aheadBehind: { ahead, behind },
+  };
 }
 
 // The remote git pushes a branch to: branch.<name>.pushRemote, then remote.pushDefault, then the
@@ -2091,6 +2134,10 @@ async function inspectCheckoutContext(
 ): Promise<CheckoutInspectionContext | null> {
   const root = await getWorktreeRoot(cwd, context);
   if (!root) {
+    return null;
+  }
+  const managedScope = await resolveManagedWorkspaceScopeAsync(cwd, context?.paseoHome);
+  if (managedScope && !(await isRealpathInsideRootAsync(managedScope.managedRoot, root))) {
     return null;
   }
 
@@ -2302,7 +2349,10 @@ async function resolveFactsPullRequestLookupTarget(input: {
       (hint.changeRequestNumber === undefined && target?.headRef === hint.headRef
         ? target.headRepositoryOwner
         : undefined);
-    return { headRef: hint.headRef, ...(owner ? { headRepositoryOwner: owner } : {}) };
+    return {
+      headRef: hint.headRef,
+      ...(owner ? { headRepositoryOwner: owner } : {}),
+    };
   }
   if (
     inspected.currentBranch &&
@@ -2328,14 +2378,19 @@ export async function getCheckoutSnapshotFacts(
   if (context?.facts) {
     return context.facts;
   }
-  return collectCheckoutSnapshotFacts(cwd, { ...context, gitConfigReads: new Map() });
+  return collectCheckoutSnapshotFacts(cwd, {
+    ...context,
+    gitConfigReads: new Map(),
+  });
 }
 
 async function collectCheckoutSnapshotFacts(
   cwd: string,
   context: CheckoutContext,
 ): Promise<CheckoutSnapshotFacts> {
-  const inspected = await inspectCheckoutContext(cwd, context, { includeAbsoluteGitDir: true });
+  const inspected = await inspectCheckoutContext(cwd, context, {
+    includeAbsoluteGitDir: true,
+  });
   if (!inspected) {
     return { isGit: false };
   }
@@ -2588,6 +2643,26 @@ export type CheckoutIdentity =
     };
 
 /**
+ * Computes the POSIX-normalized relative path from `worktreeRoot` to `cwd`, resolving symlinks
+ * and Windows case variations asynchronously via `getRealpathAwareRelativePathAsync`. Returns
+ * `""` at the root, `"packages/foo"` inside a subdirectory, or `null` when `cwd` is outside
+ * `worktreeRoot`.
+ */
+export async function resolveWorktreeRelativeCwd({
+  worktreeRoot,
+  cwd,
+}: {
+  worktreeRoot: string;
+  cwd: string;
+}): Promise<string | null> {
+  const relative = await getRealpathAwareRelativePathAsync({
+    root: worktreeRoot,
+    candidate: cwd,
+  });
+  return relative === null ? null : relative.replace(/\\/g, "/");
+}
+
+/**
  * What a checkout is, without the state of its files. Reports the same identity fields as
  * `getCheckoutStatus` but never scans the working tree (`status`), compares against a base, or
  * counts commits, so reading many checkouts in the background stays cheap.
@@ -2596,7 +2671,9 @@ export async function getCheckoutIdentity(
   cwd: string,
   context?: CheckoutContext,
 ): Promise<CheckoutIdentity> {
-  const inspected = await inspectCheckoutContext(cwd, context, { includeAbsoluteGitDir: false });
+  const inspected = await inspectCheckoutContext(cwd, context, {
+    includeAbsoluteGitDir: false,
+  });
   if (!inspected) {
     return { isGit: false };
   }
@@ -2672,11 +2749,17 @@ export async function getCheckoutStatus(
     firstPushRemote: pushRemote === PUBLISH_REMOTE ? pushRemote : null,
   };
 
+  const worktreeRelativeCwd = await resolveWorktreeRelativeCwd({
+    worktreeRoot,
+    cwd,
+  });
+
   if (paseoWorktree.isPaseoOwnedWorktree && baseRef) {
     return {
       isGit: true,
       repoRoot: worktreeRoot,
       mainRepoRoot: mainRepoRoot ?? worktreeRoot,
+      worktreeRelativeCwd,
       currentBranch,
       isDirty,
       baseRef: displayBaseRef ?? baseRef,
@@ -2697,6 +2780,7 @@ export async function getCheckoutStatus(
     repoRoot: worktreeRoot,
     mainRepoRoot:
       mainRepoRoot && resolve(mainRepoRoot) !== resolve(worktreeRoot) ? mainRepoRoot : null,
+    worktreeRelativeCwd,
     currentBranch,
     isDirty,
     baseRef: displayBaseRef,
@@ -2842,7 +2926,10 @@ async function getCheckoutCommitRecords({
     args.splice(2, 0, `--max-count=${maxCount}`);
   }
 
-  const result = await runGitCommand(args, { cwd, envOverlay: READ_ONLY_GIT_ENV });
+  const result = await runGitCommand(args, {
+    cwd,
+    envOverlay: READ_ONLY_GIT_ENV,
+  });
   if (result.truncated) {
     throw new Error("Commit history exceeded the git output limit");
   }
@@ -3203,7 +3290,10 @@ async function getCheckoutShortstatUncached(
     const tracked = parseCheckoutShortstat(stdout);
 
     if (tracked) {
-      return { additions: tracked.additions + untrackedAdditions, deletions: tracked.deletions };
+      return {
+        additions: tracked.additions + untrackedAdditions,
+        deletions: tracked.deletions,
+      };
     }
     if (untrackedAdditions > 0) {
       return { additions: untrackedAdditions, deletions: 0 };
@@ -3662,7 +3752,9 @@ async function processUntrackedChange(input: ProcessUntrackedChangeInput): Promi
   }
 
   appendDiff(text);
-  const parsed = await parseAndHighlightDiff(text, cwd, { signal: input.signal });
+  const parsed = await parseAndHighlightDiff(text, cwd, {
+    signal: input.signal,
+  });
   const parsedFile =
     parsed[0] ??
     ({
@@ -3889,7 +3981,10 @@ export async function snapshotComparisonIndex(cwd: string) {
         envOverlay: { ...READ_ONLY_GIT_ENV, GIT_INDEX_FILE: indexFile },
       });
     }
-    return { indexFile, cleanup: () => rm(directory, { recursive: true, force: true }) };
+    return {
+      indexFile,
+      cleanup: () => rm(directory, { recursive: true, force: true }),
+    };
   } catch (error) {
     await rm(directory, { recursive: true, force: true });
     throw error;
@@ -4041,12 +4136,14 @@ async function readCheckoutDiff(
 export async function commitChanges(
   cwd: string,
   options: { message: string; addAll?: boolean },
+  context?: CheckoutContext,
 ): Promise<void> {
-  await requireGitRepo(cwd);
+  await requireGitRepo(cwd, context);
+  const runGit = getRunGitCommand(context);
   if (options.addAll ?? true) {
-    await runGitCommand(["add", "-A"], { cwd, timeout: 120_000 });
+    await runGit(["add", "-A"], { cwd, timeout: 120_000 });
   }
-  await runGitCommand(["commit", "-m", options.message], {
+  await runGit(["commit", "-m", options.message], {
     cwd,
     timeout: 120_000,
   });
@@ -4060,29 +4157,35 @@ export async function setCheckoutPathsStaged(
   cwd: string,
   paths: string[],
   staged: boolean,
+  context?: CheckoutContext,
 ): Promise<void> {
   if (paths.length === 0) return;
-  const root = await requireGitWorktreeRoot(cwd);
+  const root = await requireGitWorktreeRoot(cwd, context);
   const args = staged ? ["add", "-A"] : ["reset", "-q"];
-  await runGitCommand(["--literal-pathspecs", ...args, "--", ...paths], {
+  await getRunGitCommand(context)(["--literal-pathspecs", ...args, "--", ...paths], {
     cwd: root,
     timeout: 120_000,
   });
 }
 
-export async function discardChanges(cwd: string, pathspecs: string[]): Promise<void> {
-  const worktreeRoot = await requireGitWorktreeRoot(cwd);
+export async function discardChanges(
+  cwd: string,
+  pathspecs: string[],
+  context?: CheckoutContext,
+): Promise<void> {
+  const worktreeRoot = await requireGitWorktreeRoot(cwd, context);
   if (pathspecs.length === 0) {
     return;
   }
+  const runGit = getRunGitCommand(context);
   try {
-    await runGitCommand(["--literal-pathspecs", "reset", "-q", "HEAD", "--", ...pathspecs], {
+    await runGit(["--literal-pathspecs", "reset", "-q", "HEAD", "--", ...pathspecs], {
       cwd: worktreeRoot,
       timeout: DISCARD_CHANGES_TIMEOUT_MS,
     });
   } catch {
     // Why: unborn HEAD has no commit for reset, so remove the paths directly from the index.
-    await runGitCommand(
+    await runGit(
       ["--literal-pathspecs", "rm", "--cached", "-r", "-q", "--ignore-unmatch", "--", ...pathspecs],
       {
         cwd: worktreeRoot,
@@ -4094,7 +4197,7 @@ export async function discardChanges(cwd: string, pathspecs: string[]): Promise<
   // modifications/deletions (restore from the index) and untracked files
   // (clean). Classify from porcelain so each path gets the command that
   // actually applies to it.
-  const status = await runGitCommand(
+  const status = await runGit(
     ["--literal-pathspecs", "status", "--porcelain=v1", "-z", "--", ...pathspecs],
     {
       cwd: worktreeRoot,
@@ -4122,13 +4225,13 @@ export async function discardChanges(cwd: string, pathspecs: string[]): Promise<
     tracked.push(filePath);
   }
   if (tracked.length > 0) {
-    await runGitCommand(["--literal-pathspecs", "checkout", "-q", "--", ...tracked], {
+    await runGit(["--literal-pathspecs", "checkout", "-q", "--", ...tracked], {
       cwd: worktreeRoot,
       timeout: DISCARD_CHANGES_TIMEOUT_MS,
     });
   }
   if (untracked.length > 0) {
-    await runGitCommand(["--literal-pathspecs", "clean", "-fd", "-q", "--", ...untracked], {
+    await runGit(["--literal-pathspecs", "clean", "-fd", "-q", "--", ...untracked], {
       cwd: worktreeRoot,
       timeout: DISCARD_CHANGES_TIMEOUT_MS,
     });
@@ -4152,7 +4255,9 @@ async function detectAndThrowMergeToBaseConflict(
       : String(error);
   try {
     const [unmergedOutput, lsFilesOutput, statusOutput] = await Promise.all([
-      runGitCommand(["diff", "--name-only", "--diff-filter=U"], { cwd: operationCwd }),
+      runGitCommand(["diff", "--name-only", "--diff-filter=U"], {
+        cwd: operationCwd,
+      }),
       runGitCommand(["ls-files", "-u"], { cwd: operationCwd }),
       runGitCommand(["status", "--porcelain"], { cwd: operationCwd }),
     ]);
@@ -4178,7 +4283,10 @@ async function detectAndThrowMergeToBaseConflict(
       conflicts.length > 0 || /CONFLICT|Automatic merge failed/i.test(errorDetails);
     if (conflictDetected) {
       try {
-        await runGitCommand(["merge", "--abort"], { cwd: operationCwd, timeout: 120_000 });
+        await runGitCommand(["merge", "--abort"], {
+          cwd: operationCwd,
+          timeout: 120_000,
+        });
       } catch {
         // ignore
       }
@@ -4243,7 +4351,10 @@ export async function mergeToBase(
         timeout: 120_000,
       });
     } else {
-      await runGitCommand(["merge", currentBranch], { cwd: operationCwd, timeout: 120_000 });
+      await runGitCommand(["merge", currentBranch], {
+        cwd: operationCwd,
+        timeout: 120_000,
+      });
     }
   } catch (error) {
     await detectAndThrowMergeToBaseConflict({
@@ -4379,19 +4490,23 @@ async function detectAndThrowMergeFromBaseConflict(
   }
 }
 
-export async function pullCurrentBranch(cwd: string, forgeService?: ForgeService): Promise<void> {
-  await requireGitRepo(cwd);
-  const currentBranch = await getCurrentBranch(cwd);
+export async function pullCurrentBranch(
+  cwd: string,
+  forgeService?: ForgeService,
+  context?: CheckoutContext,
+): Promise<void> {
+  await requireGitRepo(cwd, context);
+  const currentBranch = await getCurrentBranch(cwd, context);
   if (!currentBranch || currentBranch === "HEAD") {
     throw new Error("Unable to determine current branch for pull");
   }
   // Git decides whether there is something to pull from. It does not need origin, and it can
   // pull some branches that have no upstream, as in a single-branch clone.
   try {
-    await runGitCommand(["pull"], { cwd, timeout: 120_000 });
+    await getRunGitCommand(context)(["pull"], { cwd, timeout: 120_000 });
     forgeService?.invalidate({ cwd });
   } catch (error) {
-    await abortGitPullConflictState(cwd);
+    await abortGitPullConflictState(cwd, context);
     throw error;
   }
 }
@@ -4513,7 +4628,10 @@ async function resolvePushWithoutOrigin(
   }
   const upstream = await getCurrentBranchUpstreamPushTarget(cwd, storedBranchName, context);
   if (!upstream) {
-    return { kind: "refused", reason: `Remote '${PUBLISH_REMOTE}' is not configured.` };
+    return {
+      kind: "refused",
+      reason: `Remote '${PUBLISH_REMOTE}' is not configured.`,
+    };
   }
   const upstreamName = `${upstream.remoteName}/${upstream.headRef}`;
   if (upstream.headRef !== storedBranchName) {
@@ -4675,7 +4793,10 @@ async function updateRemoteTrackingRef(
   if (checkRef.exitCode !== 0) {
     return false;
   }
-  await runGitCommand(["update-ref", trackingRef, "HEAD"], { cwd, timeout: 120_000 });
+  await runGitCommand(["update-ref", trackingRef, "HEAD"], {
+    cwd,
+    timeout: 120_000,
+  });
   return true;
 }
 
@@ -4746,7 +4867,11 @@ function buildPullRequestStatusResult(
   status: PullRequestStatus | null,
   authState: ForgeAuthState,
 ): PullRequestStatusResult {
-  return { status, authState, githubFeaturesEnabled: authState === "authenticated" };
+  return {
+    status,
+    authState,
+    githubFeaturesEnabled: authState === "authenticated",
+  };
 }
 
 /** True for the CLI-missing / authentication errors of any supported forge. */
@@ -4804,7 +4929,10 @@ export async function createPullRequest(
   // the forge resolver has already matched the origin remote to a forge. If the
   // adapter still fails after the push, retrying is safe — the non-force push
   // of the head branch is idempotent.
-  await runGitCommand(["push", "-u", "origin", head], { cwd, timeout: 120_000 });
+  await runGitCommand(["push", "-u", "origin", head], {
+    cwd,
+    timeout: 120_000,
+  });
 
   const result = await forgeService.createPullRequest({
     cwd,

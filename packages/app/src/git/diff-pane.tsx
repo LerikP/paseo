@@ -54,6 +54,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { resolveWorktreeDiffFilePaths, resolveWorktreeScope } from "@/workspace/file-open";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
 import { GitActionsSplitButton } from "@/git/actions-split-button";
 import type { GitActions } from "@/git/policy";
@@ -148,7 +149,9 @@ function useDiscardChangesAction({
     async (path: string, oldPath?: string) => {
       const confirmed = await confirmDialog({
         title: t("workspace.fileActions.confirmRevert.title"),
-        message: t("workspace.fileActions.confirmRevert.message", { name: path }),
+        message: t("workspace.fileActions.confirmRevert.message", {
+          name: path,
+        }),
         confirmLabel: t("workspace.fileActions.confirmRevert.confirm"),
         cancelLabel: t("workspace.fileActions.confirmRevert.cancel"),
         destructive: true,
@@ -201,7 +204,9 @@ type PressableStyleFn = (
   state: PressableStateCallbackType & { hovered?: boolean; open?: boolean },
 ) => StyleProp<ViewStyle>;
 
-const foregroundMutedIconColorMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
+const foregroundMutedIconColorMapping = (theme: Theme) => ({
+  color: theme.colors.foregroundMuted,
+});
 
 const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);
 const ThemedAlignJustify = withUnistyles(AlignJustify);
@@ -319,7 +324,13 @@ export function DiffModeMenu({
           return (
             <>
               <Text style={toolbarLabelTriggerTextStyle(highlighted)} numberOfLines={1}>
-                {{ all: allLabel, uncommitted: uncommittedLabel, base: committedLabel }[diffMode]}
+                {
+                  {
+                    all: allLabel,
+                    uncommitted: uncommittedLabel,
+                    base: committedLabel,
+                  }[diffMode]
+                }
               </Text>
               <ToolbarLabelTriggerIcon>
                 <ThemedChevronDown size={12} uniProps={extraMutedIconColorMapping} />
@@ -746,7 +757,9 @@ function ChangesPullRequestExternalLink({
 }) {
   const { t } = useTranslation();
   const presentation = getForgePresentation(model.forge);
-  const label = t("workspace.git.pr.actions.openOn", { brand: presentation.brandLabel });
+  const label = t("workspace.git.pr.actions.openOn", {
+    brand: presentation.brandLabel,
+  });
   const handlePress = useCallback(() => {
     void openForgeUrl(model.url);
   }, [model.url]);
@@ -1232,7 +1245,10 @@ function computeChangesEmptyAction(input: {
     return null;
   }
   if (input.diffMode === "base" && input.status.isDirty) {
-    return { label: input.seeUncommittedLabel, onPress: input.selectUncommitted };
+    return {
+      label: input.seeUncommittedLabel,
+      onPress: input.selectUncommitted,
+    };
   }
   if (input.diffMode === "uncommitted" && (input.status.aheadBehind?.ahead ?? 0) > 0) {
     return { label: input.seeCommittedLabel, onPress: input.selectBase };
@@ -1301,10 +1317,16 @@ function buildForgeSetupMessage(input: {
     return input.t("workspace.git.forgeSetup.generic", { brand: brandLabel });
   }
   if (input.action === "install_cli") {
-    return input.t("workspace.git.forgeSetup.installCli", { cli: signInCli, brand: brandLabel });
+    return input.t("workspace.git.forgeSetup.installCli", {
+      cli: signInCli,
+      brand: brandLabel,
+    });
   }
   const command = buildForgeSignInCommand(input.forge, input.host);
-  return input.t("workspace.git.forgeSetup.signIn", { command, brand: brandLabel });
+  return input.t("workspace.git.forgeSetup.signIn", {
+    command,
+    brand: brandLabel,
+  });
 }
 
 function buildToggleButtonStyle(
@@ -1473,7 +1495,11 @@ function useDiffTabNavigation({
     [openTab],
   );
   const persistenceKey = useMemo(
-    () => buildWorkspaceTabPersistenceKey({ serverId, workspaceId: workspaceId ?? cwd }),
+    () =>
+      buildWorkspaceTabPersistenceKey({
+        serverId,
+        workspaceId: workspaceId ?? cwd,
+      }),
     [cwd, serverId, workspaceId],
   );
   const openDiff = useCallback(() => {
@@ -1555,6 +1581,144 @@ function useDiffDocumentFocusState(input: {
   };
 }
 
+function useChangesWorkingMode({
+  serverId,
+  workspaceId,
+  cwd,
+  status,
+  diffMode,
+  reviewActions,
+  pendingFocusRequest,
+  onFocusConsumed,
+  onOpenFile,
+  onOpenToSide,
+  onAddToChat,
+}: {
+  serverId: string;
+  workspaceId?: string | null;
+  cwd: string;
+  status: CheckoutStatusPayload | null;
+  diffMode: "uncommitted" | "base" | "all";
+  reviewActions: ReturnType<typeof useWorkingDiff>["reviewActions"];
+  pendingFocusRequest: { path: string; revision: number } | null;
+  onFocusConsumed: (key: string) => void;
+  onOpenFile?: (path: string) => void;
+  onOpenToSide?: (path: string) => void;
+  onAddToChat?: (path: string) => void;
+}) {
+  const { t } = useTranslation();
+  const toast = useToast();
+  const client = useSessionStore((state) => state.sessions[serverId]?.client);
+  // COMPAT(fsEntryDuplicate): added in v0.3.0, remove gate after 2027-02-09.
+  const fsEntryDuplicateEnabled = useSessionStore(
+    (state) => state.sessions[serverId]?.serverInfo?.features?.fsEntryDuplicate === true,
+  );
+  const worktreeScope = useMemo(
+    () => resolveWorktreeScope({ cwd, checkoutStatus: status }),
+    [cwd, status],
+  );
+  const changesFileActions = useWorkspaceFileActions({
+    serverId,
+    workspaceId,
+    workspaceRoot: worktreeScope.fileRoot,
+  });
+  const resolveFileTargetPath = useCallback(
+    (path: string) =>
+      resolveWorktreeDiffFilePaths({ diffPath: path, ...worktreeScope }).workspaceTarget,
+    [worktreeScope],
+  );
+  const handleOpenFile = useCallback(
+    (path: string) => onOpenFile?.(resolveFileTargetPath(path)),
+    [onOpenFile, resolveFileTargetPath],
+  );
+  const handleAddToChat = useCallback(
+    (path: string) => onAddToChat?.(resolveFileTargetPath(path)),
+    [onAddToChat, resolveFileTargetPath],
+  );
+  const handleCopyRelativePath = useCallback(
+    (path: string) =>
+      changesFileActions.copyRelativePath(
+        resolveWorktreeDiffFilePaths({ diffPath: path, ...worktreeScope }).copyRelativePath,
+      ),
+    [changesFileActions, worktreeScope],
+  );
+  const workspaceFileDragScope = useMemo(
+    () => (workspaceId ? { serverId, workspaceId, resolvePath: resolveFileTargetPath } : undefined),
+    [resolveFileTargetPath, serverId, workspaceId],
+  );
+  const handleDuplicatePath = useCallback(
+    async (path: string) => {
+      if (!client) {
+        return;
+      }
+      try {
+        const resolved = resolveWorktreeDiffFilePaths({
+          diffPath: path,
+          ...worktreeScope,
+        });
+        const payload = await client.duplicateFileEntry({
+          cwd: worktreeScope.fileRoot,
+          path: resolved.repoRelativePath,
+        });
+        if (!payload.success) {
+          toast.error(payload.error ?? t("workspace.fileExplorer.errors.duplicateFailed"));
+        }
+      } catch (cause) {
+        toast.error(cause instanceof Error ? cause.message : String(cause));
+      }
+    },
+    [client, t, toast, worktreeScope],
+  );
+  const onRevertPath = useDiscardChangesAction({
+    serverId,
+    cwd,
+    diffMode,
+    canDiscard: supportsCheckoutOperation(status, "discard"),
+  });
+  const onSetStaged = useSetStagedAction(serverId, cwd, status, diffMode === "uncommitted");
+  return useMemo(
+    () => ({
+      kind: "working" as const,
+      reviewActions,
+      focusPath: pendingFocusRequest?.path,
+      focusRequestId: pendingFocusRequest?.revision,
+      onFocusConsumed,
+      workspaceFileDragScope,
+      onOpenFile: onOpenFile ? handleOpenFile : undefined,
+      onOpenToSide,
+      onAddToChat: onAddToChat ? handleAddToChat : undefined,
+      onCopyPath: changesFileActions.copyPath,
+      onCopyRelativePath: handleCopyRelativePath,
+      onReveal: changesFileActions.revealTargetName
+        ? changesFileActions.revealInFileManager
+        : undefined,
+      revealTargetName: changesFileActions.revealTargetName ?? undefined,
+      onDownload: changesFileActions.download,
+      onDuplicate: fsEntryDuplicateEnabled ? handleDuplicatePath : undefined,
+      onRevert: onRevertPath,
+      onSetStaged,
+    }),
+    [
+      reviewActions,
+      pendingFocusRequest?.path,
+      pendingFocusRequest?.revision,
+      onFocusConsumed,
+      workspaceFileDragScope,
+      onOpenFile,
+      handleOpenFile,
+      onOpenToSide,
+      onAddToChat,
+      handleAddToChat,
+      changesFileActions,
+      handleCopyRelativePath,
+      handleDuplicatePath,
+      fsEntryDuplicateEnabled,
+      onRevertPath,
+      onSetStaged,
+    ],
+  );
+}
+
 export function ChangesSurface({
   serverId,
   workspaceId,
@@ -1614,7 +1778,6 @@ export function ChangesSurface({
   const codeFontSize = appSettings.codeFontSize;
 
   const toast = useToast();
-  const fileActions = useWorkspaceFileActions({ serverId, workspaceId, workspaceRoot: cwd });
   const {
     openDiff: handleOpenDiff,
     openCommit: handleCommitPress,
@@ -1628,11 +1791,6 @@ export function ChangesSurface({
   });
   const refreshSupported = useSessionStore(
     (s) => s.sessions[serverId]?.serverInfo?.features?.checkoutRefresh === true,
-  );
-  const client = useSessionStore((state) => state.sessions[serverId]?.client);
-  // COMPAT(fsEntryDuplicate): added in v0.3.0, remove gate after 2027-02-09.
-  const fsEntryDuplicateEnabled = useSessionStore(
-    (state) => state.sessions[serverId]?.serverInfo?.features?.fsEntryDuplicate === true,
   );
   const runRefresh = useCheckoutGitActionsStore((s) => s.refresh);
   const isRefreshing =
@@ -1733,29 +1891,6 @@ export function ChangesSurface({
     }),
     [appSettings.monoFontFamily, codeFontSize, effectiveLayout, wrapLines],
   );
-  const handleDuplicatePath = useCallback(
-    async (path: string) => {
-      if (!client) {
-        return;
-      }
-      try {
-        const payload = await client.duplicateFileEntry({ cwd, path });
-        if (!payload.success) {
-          toast.error(payload.error ?? t("workspace.fileExplorer.errors.duplicateFailed"));
-        }
-      } catch (cause) {
-        toast.error(cause instanceof Error ? cause.message : String(cause));
-      }
-    },
-    [client, cwd, t, toast],
-  );
-  const onRevertPath = useDiscardChangesAction({
-    serverId,
-    cwd,
-    diffMode,
-    canDiscard: supportsCheckoutOperation(status, "discard"),
-  });
-  const onSetStaged = useSetStagedAction(serverId, cwd, status, diffMode === "uncommitted");
   const { pendingFocusRequest, handleSelectTreeFile, onFocusConsumed } = useDiffDocumentFocusState({
     focusPath,
     focusRequestId,
@@ -1765,43 +1900,19 @@ export function ChangesSurface({
   const diffScrollStateRef = useDiffScrollStateRef(
     `${serverId}:${cwd}:${diffMode}:${baseRef ?? ""}:${preferences.hideWhitespace}`,
   );
-  const workingMode = useMemo(
-    () => ({
-      kind: "working" as const,
-      reviewActions,
-      focusPath: pendingFocusRequest?.path,
-      focusRequestId: pendingFocusRequest?.revision,
-      onFocusConsumed,
-      workspaceFileDragScope: workspaceId ? { serverId, workspaceId } : undefined,
-      onOpenFile,
-      onOpenToSide,
-      onAddToChat,
-      onCopyPath: fileActions.copyPath,
-      onCopyRelativePath: fileActions.copyRelativePath,
-      onReveal: fileActions.revealTargetName ? fileActions.revealInFileManager : undefined,
-      revealTargetName: fileActions.revealTargetName ?? undefined,
-      onDownload: fileActions.download,
-      onDuplicate: fsEntryDuplicateEnabled ? handleDuplicatePath : undefined,
-      onRevert: onRevertPath,
-      onSetStaged,
-    }),
-    [
-      reviewActions,
-      pendingFocusRequest?.path,
-      pendingFocusRequest?.revision,
-      onFocusConsumed,
-      serverId,
-      workspaceId,
-      onOpenFile,
-      onOpenToSide,
-      onAddToChat,
-      fileActions,
-      handleDuplicatePath,
-      fsEntryDuplicateEnabled,
-      onRevertPath,
-      onSetStaged,
-    ],
-  );
+  const workingMode = useChangesWorkingMode({
+    serverId,
+    workspaceId,
+    cwd,
+    status,
+    diffMode,
+    reviewActions,
+    pendingFocusRequest,
+    onFocusConsumed,
+    onOpenFile,
+    onOpenToSide,
+    onAddToChat,
+  });
 
   const { bottom: bottomInset } = useSafeAreaInsets();
   const hasChanges = files.length > 0;
