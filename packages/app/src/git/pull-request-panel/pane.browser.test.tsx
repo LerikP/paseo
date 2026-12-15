@@ -13,6 +13,7 @@ import { ToastApiProvider } from "@/contexts/toast-context";
 import type { ToastApi } from "@/components/toast-host";
 import type { PrPaneActivity, PrPaneCheck, PrPaneData } from "./data";
 import { PullRequestPane } from "./pane";
+import { prPaneTimelineQueryKey } from "./query-keys";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -126,14 +127,23 @@ function dragSeparator(pane: HTMLElement, ...deltasY: number[]) {
   const rect = separator.getBoundingClientRect();
   const x = rect.left + rect.width / 2;
   const startY = rect.top + rect.height / 2;
-  const pointer = { pointerId: 1, bubbles: true, cancelable: true, clientX: x, button: 0 };
+  const pointer = {
+    pointerId: 1,
+    bubbles: true,
+    cancelable: true,
+    clientX: x,
+    button: 0,
+  };
   act(() => {
     separator.dispatchEvent(new PointerEvent("pointerdown", { ...pointer, clientY: startY }));
   });
   for (const deltaY of deltasY) {
     act(() => {
       window.dispatchEvent(
-        new PointerEvent("pointermove", { ...pointer, clientY: startY + deltaY }),
+        new PointerEvent("pointermove", {
+          ...pointer,
+          clientY: startY + deltaY,
+        }),
       );
     });
   }
@@ -296,13 +306,82 @@ const PR_MARKDOWN_ACTIVITY: PrPaneActivity[] = [
   },
 ];
 
-const PR_MARKDOWN_DATA: PrPaneData = { ...pullRequest([]), activity: PR_MARKDOWN_ACTIVITY };
+const PR_MARKDOWN_DATA: PrPaneData = {
+  ...pullRequest([]),
+  activity: PR_MARKDOWN_ACTIVITY,
+};
+
+const PLUGIN_PR_DATA: PrPaneData = {
+  ...pullRequest([]),
+  forge: "test-forge",
+  pluginReview: { iterationId: "1" },
+  forgeActions: ["listThreads", "comment", "reply", "resolve"],
+};
+
+it("keeps plugin discussions readable until a comment or reply is requested", async () => {
+  const data = PLUGIN_PR_DATA;
+  const client = new QueryClient();
+  const target = { serverId: "server-1", cwd: "/repo", prNumber: data.number };
+  const comment = {
+    id: "1",
+    author: "robot",
+    body: "Started CI checks",
+    createdAt: Date.now(),
+  };
+  client.setQueryData([...prPaneTimelineQueryKey(target), data.forge, "1"], {
+    pages: [
+      {
+        threads: [{ threadId: "1", resolved: false, comment, replies: [] }],
+        nextCursor: "2",
+      },
+    ],
+    pageParams: [undefined],
+  });
+  container = document.createElement("div");
+  container.style.cssText = "width:320px;height:600px;display:flex;flex-direction:column";
+  document.body.appendChild(container);
+  root = createRegistriesRoot(container);
+  act(() =>
+    root?.render(
+      <QueryClientProvider client={client}>
+        <SafeAreaInsetsContext.Provider value={NO_INSETS}>
+          <ToastApiProvider api={silentToasts}>
+            <PullRequestPane
+              serverId={target.serverId}
+              cwd={target.cwd}
+              data={data}
+              activityLoading={false}
+            />
+          </ToastApiProvider>
+        </SafeAreaInsetsContext.Provider>
+      </QueryClientProvider>,
+    ),
+  );
+  await settleLayout();
+  const panel = within(container);
+  expect(panel.getByText(comment.body)).toBeTruthy();
+  expect(panel.queryAllByRole("textbox")).toHaveLength(0);
+  const reply = panel.getByText(i18n.t("panels.pullRequest.review.reply"));
+  const resolve = panel.getByText(i18n.t("panels.pullRequest.review.resolve"));
+  expect(
+    Math.abs(reply.getBoundingClientRect().top - resolve.getBoundingClientRect().top),
+  ).toBeLessThan(3);
+  act(() => reply.click());
+  expect(panel.queryByText(i18n.t("panels.pullRequest.review.resolve"))).toBeNull();
+  expect(panel.getByRole("textbox")).toBe(document.activeElement);
+  act(() => panel.getByText(i18n.t("common.actions.cancel")).click());
+  expect(panel.queryAllByRole("textbox")).toHaveLength(0);
+  act(() => panel.getByText(i18n.t("panels.pullRequest.review.comment")).click());
+  expect(panel.getByRole("textbox")).toBe(document.activeElement);
+});
 
 describe("pull request pane Markdown safety and forge shorthand", () => {
   it("never calls client.readFile for local or UNC images across comments, reviews, and threads while keeping #123 and https links", async () => {
     const { reads, client: fakeClient } = createFakeFileReader();
 
-    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
     container = document.createElement("div");
     container.style.height = "900px";
     container.style.width = "600px";
@@ -354,7 +433,10 @@ describe("pull request pane Markdown safety and forge shorthand", () => {
     expect(links).toContainEqual(expect.objectContaining({ text: "other/repo#456" }));
     expect(links).toContainEqual(expect.objectContaining({ text: "#789" }));
     expect(links).toContainEqual(
-      expect.objectContaining({ text: "Docs", href: "https://example.test/docs" }),
+      expect.objectContaining({
+        text: "Docs",
+        href: "https://example.test/docs",
+      }),
     );
     expect(links.some((l) => l.text === "Local" || l.text === "src/index.ts")).toBe(false);
 

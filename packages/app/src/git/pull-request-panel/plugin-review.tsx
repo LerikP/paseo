@@ -1,16 +1,10 @@
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
 import { Text, View } from "react-native";
+import { StyleSheet } from "react-native-unistyles";
+import MessageSquarePlus from "lucide-react-native/icons/message-square-plus";
+import ChevronDown from "lucide-react-native/icons/chevron-down";
 import { useTranslation } from "react-i18next";
 import { useFetchQuery, useFetchInfiniteQuery } from "@/data/query";
-import type { EditingTextInputHandle } from "@/components/ui/text-input";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ForgeReviewAction, ForgeDiscussionPage } from "@getpaseo/protocol/messages";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
@@ -55,7 +49,10 @@ function useReview(target: ReviewTarget) {
     networkMode: "always",
     mutationFn: async (action: ForgeReviewAction) => {
       if (!client) throw new Error(t("common.errors.daemonClientUnavailable"));
-      const result = await client.applyForgeReviewAction({ ...address, action });
+      const result = await client.applyForgeReviewAction({
+        ...address,
+        action,
+      });
       if (result.error) throw new Error(result.error.message);
     },
     onSuccess: () => invalidateCheckoutGitQueriesForClient(cache, { serverId, cwd }),
@@ -260,7 +257,10 @@ export function PluginDiscussion() {
     enabled: !!client && actions.includes("listThreads"),
     queryFn: async ({ pageParam }): Promise<ForgeDiscussionPage> => {
       if (!client) throw new Error(t("common.errors.daemonClientUnavailable"));
-      const result = await client.listForgeThreads({ ...address, cursor: pageParam });
+      const result = await client.listForgeThreads({
+        ...address,
+        cursor: pageParam,
+      });
       if (!result.page)
         throw new Error(result.error?.message ?? t("workspace.git.pr.errors.activityLoadFailed"));
       return result.page;
@@ -273,8 +273,8 @@ export function PluginDiscussion() {
   const { fetchNextPage } = discussion;
   const loadMore = useCallback(() => void fetchNextPage(), [fetchNextPage]);
   return (
-    <View>
-      {actions.includes("comment") && <CommentForm write={write} />}
+    <View style={discussionStyles.list}>
+      {actions.includes("comment") && <DiscussionActions write={write} />}
       {write.error && <Alert variant="error" description={write.error.message} />}
       {discussion.error && <Alert variant="error" description={discussion.error.message} />}
       {discussion.isLoading && <Text style={styles.emptyText}>{t("common.states.loading")}</Text>}
@@ -288,7 +288,14 @@ export function PluginDiscussion() {
         />
       ))}
       {discussion.hasNextPage && (
-        <Button loading={discussion.isFetchingNextPage} onPress={loadMore}>
+        <Button
+          size="sm"
+          variant="ghost"
+          leftIcon={ChevronDown}
+          style={discussionStyles.more}
+          loading={discussion.isFetchingNextPage}
+          onPress={loadMore}
+        >
           {t("panels.pullRequest.review.more")}
         </Button>
       )}
@@ -296,7 +303,7 @@ export function PluginDiscussion() {
   );
 }
 
-function CommentForm({
+function DiscussionActions({
   write,
   thread,
 }: {
@@ -304,41 +311,89 @@ function CommentForm({
   thread?: ForgeDiscussionPage["threads"][number];
 }) {
   const { t } = useTranslation();
-  const field = useRef<EditingTextInputHandle>(null);
-  const [body, setBody] = useState("");
+  const actions = useReviewTarget().data.forgeActions ?? [];
+  const [body, setBody] = useState<string | null>(null);
+  const open = useCallback(() => setBody(""), []);
+  const close = useCallback(() => setBody(null), []);
   const { mutate } = write;
   const threadId = thread?.threadId;
   const iterationId = thread?.iterationId;
+  const resolve = useCallback(() => {
+    if (threadId) mutate({ kind: "resolve", threadId, iterationId });
+  }, [mutate, threadId, iterationId]);
   const submit = useCallback(() => {
+    if (!body?.trim() || write.isPending) return;
     const action: ForgeReviewAction = threadId
       ? { kind: "reply", threadId, iterationId, body }
       : { kind: "comment", body };
-    mutate(action, {
-      onSuccess: () => {
-        field.current?.replaceText("");
-        setBody("");
-      },
-    });
-  }, [body, iterationId, mutate, threadId]);
+    mutate(action, { onSuccess: close });
+  }, [body, close, iterationId, mutate, threadId, write.isPending]);
   const label = t(thread ? "panels.pullRequest.review.reply" : "panels.pullRequest.review.comment");
+  if (thread && body === null) {
+    const canReply = actions.includes("reply");
+    const canResolve = !thread.resolved && actions.includes("resolve");
+    if (!canReply && !canResolve) return null;
+    return (
+      <View style={discussionStyles.footer}>
+        {canReply && (
+          <Button size="sm" variant="ghost" disabled={write.isPending} onPress={open}>
+            {label}
+          </Button>
+        )}
+        {canResolve && (
+          <Button
+            size="sm"
+            variant="ghost"
+            loading={write.isPending}
+            disabled={write.isPending}
+            onPress={resolve}
+          >
+            {t("panels.pullRequest.review.resolve")}
+          </Button>
+        )}
+      </View>
+    );
+  }
+  if (body === null) {
+    return (
+      <Button
+        size="sm"
+        variant="outline"
+        leftIcon={MessageSquarePlus}
+        disabled={write.isPending}
+        onPress={open}
+      >
+        {label}
+      </Button>
+    );
+  }
   return (
-    <>
+    <View style={thread ? discussionStyles.replyEditor : discussionStyles.editor}>
       <FormTextInput
-        ref={field}
+        autoFocus
+        accessibilityLabel={label}
+        size="sm"
         multiline
-        numberOfLines={2}
+        numberOfLines={3}
         onChangeText={setBody}
         editable={!write.isPending}
         placeholder={label}
       />
-      <Button
-        disabled={!body.trim() || write.isPending}
-        loading={write.isPending && write.variables.kind !== "resolve"}
-        onPress={submit}
-      >
-        {label}
-      </Button>
-    </>
+      <View style={discussionStyles.editorActions}>
+        <Button size="sm" variant="ghost" disabled={write.isPending} onPress={close}>
+          {t("common.actions.cancel")}
+        </Button>
+        <Button
+          size="sm"
+          variant="default"
+          disabled={!body.trim() || write.isPending}
+          loading={write.isPending}
+          onPress={submit}
+        >
+          {label}
+        </Button>
+      </View>
+    </View>
   );
 }
 
@@ -346,44 +401,102 @@ function DiscussionThread({ thread }: { thread: ForgeDiscussionPage["threads"][n
   const target = useReviewTarget();
   const { write } = useReview(target);
   const { t } = useTranslation();
-  const { mutate } = write;
-  const actions = target.data.forgeActions ?? [];
-  const { threadId, iterationId } = thread;
-  const resolve = useCallback(
-    () => mutate({ kind: "resolve", threadId, iterationId }),
-    [mutate, threadId, iterationId],
-  );
   return (
-    <View style={styles.sectionBody}>
+    <View style={discussionStyles.thread}>
       {thread.anchor && (
-        <Text selectable style={styles.emptyText}>
+        <Text selectable style={discussionStyles.path}>
           {thread.anchor.path} · {thread.anchor.side} {thread.anchor.startLine}–
           {thread.anchor.endLine}
           {thread.iterationId && ` · ${thread.iterationId}`}
         </Text>
       )}
       {thread.resolved && (
-        <Text style={styles.emptyText}>{t("workspace.git.pr.thread.resolved")}</Text>
+        <Text style={discussionStyles.resolved}>{t("workspace.git.pr.thread.resolved")}</Text>
       )}
-      {[thread.comment, ...thread.replies].map((comment) => (
-        <View key={comment.id}>
-          <Text style={styles.sectionTitle}>{comment.author}</Text>
-          <Text selectable style={styles.checkName}>
+      {[thread.comment, ...thread.replies].map((comment, index) => (
+        <View
+          key={comment.id}
+          style={index === 0 ? discussionStyles.comment : discussionStyles.reply}
+        >
+          <Text style={discussionStyles.author}>{comment.author}</Text>
+          <Text selectable style={discussionStyles.body}>
             {comment.body}
           </Text>
         </View>
       ))}
-      {actions.includes("reply") && <CommentForm write={write} thread={thread} />}
-      {!thread.resolved && actions.includes("resolve") && (
-        <Button
-          loading={write.isPending && write.variables.kind === "resolve"}
-          disabled={write.isPending}
-          onPress={resolve}
-        >
-          {t("panels.pullRequest.review.resolve")}
-        </Button>
-      )}
+      <DiscussionActions write={write} thread={thread} />
       {write.error && <Alert variant="error" description={write.error.message} />}
     </View>
   );
 }
+
+const discussionStyles = StyleSheet.create((theme) => ({
+  list: {
+    paddingHorizontal: theme.spacing[3],
+    paddingBottom: theme.spacing[3],
+    gap: theme.spacing[3],
+    alignItems: "flex-start",
+  },
+  thread: {
+    alignSelf: "stretch",
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+    borderRadius: theme.borderRadius.lg,
+    backgroundColor: theme.colors.surfaceSidebar,
+    overflow: "hidden",
+  },
+  path: {
+    padding: theme.spacing[2],
+    fontFamily: theme.fontFamily.mono,
+    fontSize: theme.fontSize.sm,
+    color: theme.colors.foregroundMuted,
+    backgroundColor: theme.colors.surface1,
+  },
+  resolved: {
+    paddingHorizontal: theme.spacing[3],
+    paddingTop: theme.spacing[2],
+    fontSize: theme.fontSize.sm,
+    color: theme.colors.statusSuccess,
+  },
+  comment: { padding: theme.spacing[3], gap: theme.spacing[1] },
+  reply: {
+    marginLeft: theme.spacing[3],
+    padding: theme.spacing[3],
+    gap: theme.spacing[1],
+    borderTopWidth: 1,
+    borderTopColor: theme.colors.border,
+  },
+  author: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+    fontWeight: theme.fontWeight.medium,
+  },
+  body: {
+    color: theme.colors.foreground,
+    fontSize: theme.fontSize.base,
+    lineHeight: theme.fontSize.base * 1.45,
+  },
+  footer: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    alignItems: "center",
+    padding: theme.spacing[1],
+    gap: theme.spacing[1],
+    borderTopWidth: 1,
+    borderTopColor: theme.colors.border,
+  },
+  editor: { width: "100%", gap: theme.spacing[2] },
+  replyEditor: {
+    gap: theme.spacing[2],
+    padding: theme.spacing[2],
+    borderTopWidth: 1,
+    borderTopColor: theme.colors.border,
+  },
+  editorActions: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "flex-end",
+    gap: theme.spacing[1],
+  },
+  more: { alignSelf: "center" },
+}));

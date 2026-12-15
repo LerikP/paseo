@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { useCallback, useMemo, useState } from "react";
 import { View } from "react-native";
+import { StyleSheet } from "react-native-unistyles";
 import { useFetchQuery } from "@/data/query";
 import { useMutation } from "@tanstack/react-query";
 import { FormTextInput, Field } from "@/components/ui/form-field";
@@ -70,7 +71,7 @@ function Fields({
     [draft, onChange],
   );
   return (
-    <View>
+    <View style={styles.fields}>
       <SelectField
         label={t("settings.project.vcs.provider")}
         placeholder={auto}
@@ -86,6 +87,7 @@ function Fields({
       {id ? (
         <Field label={t("settings.project.vcs.root")}>
           <FormTextInput
+            style={styles.path}
             initialValue={draft.projectRoot ?? ""}
             placeholder={folder}
             onChangeText={changeRoot}
@@ -133,14 +135,32 @@ export function ProjectVcsSettings({
     () =>
       mutate(
         current.providerId
-          ? { providerId: current.providerId, projectRoot: current.projectRoot?.trim() || folder }
+          ? {
+              providerId: current.providerId,
+              projectRoot: current.projectRoot?.trim() || folder,
+            }
           : null,
       ),
     [mutate, current, folder],
   );
+  const saveButton = useMemo(
+    () => (
+      <Button
+        testID="project-vcs-save"
+        size="sm"
+        variant="default"
+        disabled={!draft || save.isPending}
+        loading={save.isPending}
+        onPress={submit}
+      >
+        {t("common.actions.save")}
+      </Button>
+    ),
+    [draft, save.isPending, submit, t],
+  );
   if (!available || (!query.data && !query.error)) return null;
   return (
-    <SettingsSection title={t("settings.project.vcs.title")}>
+    <SettingsSection title={t("settings.project.vcs.title")} trailing={saveButton}>
       {query.error ? (
         <Alert variant="error" title={query.error.message} />
       ) : (
@@ -153,9 +173,11 @@ export function ProjectVcsSettings({
         />
       )}
       {save.error ? <Alert variant="error" title={save.error.message} /> : null}
-      <Button testID="project-vcs-save" disabled={!draft || save.isPending} onPress={submit}>
-        {t("common.actions.save")}
-      </Button>
     </SettingsSection>
   );
 }
+
+const styles = StyleSheet.create((theme) => ({
+  fields: { gap: theme.spacing[4] },
+  path: { fontFamily: theme.fontFamily.mono, fontSize: theme.fontSize.sm },
+}));
