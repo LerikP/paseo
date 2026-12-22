@@ -59,7 +59,7 @@ export function createWorkspaceBaseBranchService(deps: Dependencies) {
           record.workspaceId === input.workspaceId ||
           resolve(record.worktreeRoot ?? record.cwd) === root,
       );
-      await deps.workspaceGitService.getSnapshot(root);
+      await deps.workspaceGitService.getGitSnapshot(root);
       const metadata = await readPaseoWorktreeMetadata(root);
       const baseRef = await setCheckoutBaseBranch({
         cwd: root,
@@ -91,10 +91,9 @@ export function createWorkspaceBaseBranchService(deps: Dependencies) {
         throw error;
       }
       for (const cwd of new Set(matching.map((record) => record.cwd))) {
-        await deps.workspaceGitService.getSnapshot(cwd, {
+        await deps.workspaceGitService.getGitSnapshot(cwd, {
           force: true,
           afterInFlight: true,
-          includeForge: false,
           reason: "base-branch-change",
         });
       }

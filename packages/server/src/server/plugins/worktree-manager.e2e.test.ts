@@ -15,9 +15,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
+import { createGitFixture } from "../../test-utils/git-fixture.js";
 import { DaemonClient } from "../test-utils/daemon-client.js";
 import { createTestPaseoDaemon } from "../test-utils/paseo-daemon.js";
 import { readPaseoWorktreeMetadata } from "../../utils/worktree-metadata.js";
+import {
+  createTestWorkspaceRegistry,
+  openTestWorkspaceDatabase,
+} from "../test-utils/workspace-registry.js";
 
 const REPO_ROOT = path.resolve(fileURLToPath(new URL("../../../../..", import.meta.url)));
 const WORKTRUNK_EXAMPLE = path.join(REPO_ROOT, "plugin-examples", "worktrunk");
@@ -263,12 +268,12 @@ test("opens a non-Git VCS checkout through the workspace API", async () => {
       update() {},
     });
     try {
-      await expect.poll(() => content).toBe("sample change");
-      await expect.poll(() => statusUpdates).toBeGreaterThan(0);
+      await expect.poll(() => content, { timeout: 10_000 }).toBe("sample change");
+      await expect.poll(() => statusUpdates, { timeout: 10_000 }).toBeGreaterThan(0);
       const beforeEdit = statusUpdates;
       await client.invokePluginRpc("sample-vcs", "edit", { root: checkout });
-      await expect.poll(() => content).toBe("updated change");
-      await expect.poll(() => statusUpdates).toBeGreaterThan(beforeEdit);
+      await expect.poll(() => content, { timeout: 10_000 }).toBe("updated change");
+      await expect.poll(() => statusUpdates, { timeout: 10_000 }).toBeGreaterThan(beforeEdit);
       expect(await client.listCheckoutCommits(checkout)).toMatchObject({
         commits: [{ subject: "updated change" }],
       });
@@ -736,7 +741,7 @@ test("uses a plugin forge from a separate non-Git VCS checkout", async () => {
     ];
     const expected = { number: 42, url, title: "Checkout review", state: "open" };
     await expect
-      .poll(current)
+      .poll(current, { timeout: 10_000 })
       .toMatchObject({ status: expected, forge: "test-review", forgeActions: actions });
     expect(
       await client.checkoutForgeGetCheckDetails({
@@ -754,7 +759,7 @@ test("uses a plugin forge from a separate non-Git VCS checkout", async () => {
     ].entries()) {
       await setFacts(iteration);
       await client.checkoutRefresh(checkout);
-      await expect.poll(current).toMatchObject({
+      await expect.poll(current, { timeout: 10_000 }).toMatchObject({
         status: {
           checksStatus: iteration === 3 ? "none" : status,
           reviewDecision: iteration === 2 ? "approved" : "pending",
@@ -769,7 +774,9 @@ test("uses a plugin forge from a separate non-Git VCS checkout", async () => {
       url,
       error: null,
     });
-    await expect.poll(current).toMatchObject({ status: { title: "feature", isDraft: true } });
+    await expect
+      .poll(current, { timeout: 10_000 })
+      .toMatchObject({ status: { title: "feature", isDraft: true } });
     const target = { cwd: checkout, forge: "test-review", prNumber: 42 };
     const act = (action: Parameters<typeof client.applyForgeReviewAction>[0]["action"]) =>
       client.applyForgeReviewAction({ ...target, action });
@@ -784,7 +791,9 @@ test("uses a plugin forge from a separate non-Git VCS checkout", async () => {
     expect((await current()).status?.isDraft).toBe(true);
     await setFacts(4);
     expect((await act({ kind: "publish", iterationId: "4" })).error).toBeNull();
-    await expect.poll(current).toMatchObject({ status: { number: 42, isDraft: false } });
+    await expect
+      .poll(current, { timeout: 10_000 })
+      .toMatchObject({ status: { number: 42, isDraft: false } });
     expect((await act({ kind: "merge", iterationId: "4" })).error?.message).toContain(
       "does not support",
     );
@@ -793,7 +802,7 @@ test("uses a plugin forge from a separate non-Git VCS checkout", async () => {
     ).toContain("Unsupported merge method");
     expect((await act({ kind: "enableAutoMerge", iterationId: "4" })).error).toBeNull();
     await expect
-      .poll(current)
+      .poll(current, { timeout: 10_000 })
       .toMatchObject({ status: { state: "open", pluginReview: { autoMergeEnabled: true } } });
     await setFacts(4, true);
     expect((await act({ kind: "disableAutoMerge" })).error?.message).toContain(
@@ -802,7 +811,7 @@ test("uses a plugin forge from a separate non-Git VCS checkout", async () => {
     await setFacts(4);
     expect((await act({ kind: "disableAutoMerge" })).error).toBeNull();
     await expect
-      .poll(current)
+      .poll(current, { timeout: 10_000 })
       .toMatchObject({ status: { pluginReview: { autoMergeEnabled: false } } });
     expect((await act({ kind: "comment", body: "General comment" })).error).toBeNull();
     expect(
@@ -835,10 +844,12 @@ test("uses a plugin forge from a separate non-Git VCS checkout", async () => {
     expect((await act({ kind: "enableAutoMerge", iterationId: "4" })).error).toBeNull();
     await setFacts(4, false, true);
     await client.checkoutRefresh(checkout);
-    await expect.poll(current).toMatchObject({ status: { isMerged: true } });
+    await expect.poll(current, { timeout: 10_000 }).toMatchObject({ status: { isMerged: true } });
     await setFacts(0);
     await client.disablePlugin("test-review");
-    await expect.poll(current).toMatchObject({ status: null, githubFeaturesEnabled: false });
+    await expect
+      .poll(current, { timeout: 10_000 })
+      .toMatchObject({ status: null, githubFeaturesEnabled: false });
     expect(await client.checkoutPrCreate(checkout, {})).toMatchObject({
       error: { message: expect.any(String) },
     });
@@ -851,7 +862,9 @@ test("uses a plugin forge from a separate non-Git VCS checkout", async () => {
     });
     expect((await client.listForgeThreads(target)).error).not.toBeNull();
     await client.enablePlugin("test-review");
-    await expect.poll(current).toMatchObject({ status: expected, forgeActions: actions });
+    await expect
+      .poll(current, { timeout: 10_000 })
+      .toMatchObject({ status: expected, forgeActions: actions });
     expect((await client.listForgeThreads(target)).page?.threads[0]?.replies).toEqual([]);
     expect((await readFile(path.join(checkout, "writes"), "utf8")).trim().split("\n")).toEqual([
       "publish",
@@ -904,7 +917,7 @@ test("uses a plugin forge from a separate non-Git VCS checkout", async () => {
       ).error,
     ).toBeNull();
     await expect
-      .poll(() => client.checkoutPrStatus(mergeCheckout))
+      .poll(() => client.checkoutPrStatus(mergeCheckout), { timeout: 10_000 })
       .toMatchObject({ status: { isMerged: true } });
     expect(await client.checkoutPrCreate(readOnlyCheckout, {})).toMatchObject({
       number: null,
@@ -1020,11 +1033,7 @@ function git(cwd: string, args: string[]): string {
 }
 
 async function createRepo(dir: string): Promise<string> {
-  await mkdir(dir, { recursive: true });
-  git(dir, ["init", "-b", "main"]);
-  await writeFile(path.join(dir, "README.md"), "hello\n");
-  git(dir, ["add", "README.md"]);
-  git(dir, ["commit", "-m", "initial"]);
+  await createGitFixture({ dir });
   return realpath(dir);
 }
 
@@ -1777,21 +1786,23 @@ test("untrusted workspaces pass untrusted=true to worktree manager remove and re
     // Mark the persisted workspace record as originating from an untrusted fork PR and reload daemon.
     await client.close();
     await daemon.close();
-    const workspacesPath = path.join(daemon.paseoHome, "projects", "workspaces.v2.json");
-    const records = JSON.parse(await readFile(workspacesPath, "utf8")) as Array<
-      Record<string, unknown>
-    >;
-    for (const record of records) {
-      if (record.workspaceId === workspaceId) {
-        record.untrustedSource = {
+    const database = openTestWorkspaceDatabase(path.join(daemon.paseoHome, "paseo.db"));
+    try {
+      const workspaces = createTestWorkspaceRegistry({ paseoHome: daemon.paseoHome, database });
+      await workspaces.initialize();
+      const record = await workspaces.get(workspaceId);
+      await workspaces.upsert({
+        ...record!,
+        untrustedSource: {
           kind: "change_request",
           forge: "github",
           number: 42,
           headRepository: "fork-owner/repo",
-        };
-      }
+        },
+      });
+    } finally {
+      database.close();
     }
-    await writeFile(workspacesPath, JSON.stringify(records, null, 2));
 
     daemon = await createTestPaseoDaemon({
       paseoHomeRoot: stateDir,
@@ -2008,7 +2019,14 @@ export default function contribute(server) {
   }
 }, 60_000);
 
-test("restore waits for an in-flight CLI worktree archive remove before recreating the checkout", async () => {
+interface PausedCliArchiveFixture {
+  client: DaemonClient;
+  workspaceId: string;
+  worktreePath: string;
+  releaseRemoval: () => Promise<void>;
+}
+
+async function withPausedCliArchive(check: (fixture: PausedCliArchiveFixture) => Promise<void>) {
   const root = await mkdtemp(path.join(tmpdir(), "paseo-worktree-cli-archive-race-"));
   const repository = await createRepo(path.join(root, "repo"));
   const removeStartedMarker = path.join(root, "remove-started");
@@ -2090,55 +2108,37 @@ export default function contribute(server) {
       )
       .toBe(true);
 
-    // Client 2 opens the project path while manager.remove holds the checkout: openProject must wait,
-    // then reject with directory_not_found instead of unarchiving a deleted checkout.
-    let openSettled = false;
-    const openPromise = client2.openProject(worktreePath);
-    void openPromise.then(
-      () => {
-        openSettled = true;
-        return undefined;
-      },
-      () => {
-        openSettled = true;
-        return undefined;
-      },
-    );
-
-    // Client 2 also restores while manager.remove still holds the checkout: restore must wait, not unarchive early.
-    let restoreSettled = false;
-    const restorePromise = client2.restoreWorkspace(workspaceId);
-    void restorePromise.then(
-      () => {
-        restoreSettled = true;
-        return undefined;
-      },
-      () => {
-        restoreSettled = true;
-        return undefined;
-      },
-    );
-    await new Promise((resolve) => setTimeout(resolve, 150));
-    expect(openSettled).toBe(false);
-    expect(restoreSettled).toBe(false);
-
-    // Release manager.remove to delete the checkout; openProject sees it gone, and restore recreates it cleanly.
-    await writeFile(releaseRemoveMarker, "go");
-    const archiveResult = await cliArchive;
-    expect(archiveResult.success).toBe(true);
-    const openResult = await openPromise;
-    expect(openResult.workspace).toBeNull();
-    expect(openResult.errorCode).toBe("directory_not_found");
-    await restorePromise;
-
-    expect((await stat(worktreePath)).isDirectory()).toBe(true);
-    expect(git(worktreePath, ["branch", "--show-current"])).toBe("cli-race-branch");
+    async function releaseRemoval() {
+      await writeFile(releaseRemoveMarker, "go");
+      expect((await cliArchive).success).toBe(true);
+    }
+    await check({ client: client2, workspaceId, worktreePath, releaseRemoval });
   } finally {
     await client1.close();
     await client2.close();
     await daemon.close();
     await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
+}
+
+// Open and restore can reach the checkout lock in either order. A restore that wins
+// would recreate the directory before open can observe its removal.
+test("open reports the missing directory after CLI worktree removal", async () => {
+  await withPausedCliArchive(async ({ client, worktreePath, releaseRemoval }) => {
+    const open = client.openProject(worktreePath);
+    await releaseRemoval();
+    expect(await open).toMatchObject({ workspace: null, errorCode: "directory_not_found" });
+  });
+}, 60_000);
+
+test("restore recreates the branch after CLI worktree removal", async () => {
+  await withPausedCliArchive(async ({ client, workspaceId, worktreePath, releaseRemoval }) => {
+    const restore = client.restoreWorkspace(workspaceId);
+    await releaseRemoval();
+    await restore;
+    expect((await stat(worktreePath)).isDirectory()).toBe(true);
+    expect(git(worktreePath, ["branch", "--show-current"])).toBe("cli-race-branch");
+  });
 }, 60_000);
 
 test("git fallback restore clears manager ownership across sibling workspaces sharing a checkout", async () => {

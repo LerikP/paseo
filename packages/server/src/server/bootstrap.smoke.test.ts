@@ -1,3 +1,4 @@
+import { hash } from "bcryptjs";
 import { resolveDaemonVersion } from "./daemon-version.js";
 import os from "node:os";
 import { randomUUID } from "node:crypto";
@@ -10,7 +11,7 @@ import { createServer as createNetServer, type Server as NetServer } from "node:
 import path from "node:path";
 import { access, chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import pino from "pino";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { WebSocket } from "ws";
 
 import { createPaseoDaemon, parseListenString, type PaseoDaemonConfig } from "./bootstrap.js";
@@ -18,17 +19,22 @@ import { BuiltinPluginLoader } from "./plugins/builtin/index.js";
 import { loadConfig } from "./config.js";
 import {
   FileBackedProjectRegistry,
-  FileBackedWorkspaceRegistry,
   createPersistedProjectRecord,
   createPersistedWorkspaceRecord,
 } from "./workspace-registry.js";
-import { AgentStorage, type StoredAgentRecord } from "./agent/agent-storage.js";
+import {
+  AgentStorage,
+  parseStoredAgentRecord,
+  type StoredAgentRecord,
+} from "./agent/agent-storage.js";
 import { ensureAgentLoaded, loadAgentHistory } from "./agent/agent-loading.js";
 import { AgentManagerShuttingDownError } from "./agent/agent-manager.js";
 import { generateLocalPairingOffer } from "./pairing-offer.js";
-import { readLocalCredential } from "./local-credential.js";
+import { ownerRequest } from "./test-utils/owner-request.js";
+import { createSpeechService, type SpeechService } from "./speech/speech-runtime.js";
+import { gate } from "./test-utils/gate.js";
 import { createTestPaseoDaemon } from "./test-utils/paseo-daemon.js";
-import { createTestAgentClients } from "./test-utils/fake-agent-client.js";
+import { createTestAgentClient, createTestAgentClients } from "./test-utils/fake-agent-client.js";
 import { DaemonClient } from "./test-utils/daemon-client.js";
 import { isPlatform } from "../test-utils/platform.js";
 import { buildServiceTunnelExposureId } from "./tunnels/index.js";
@@ -38,14 +44,14 @@ import {
   snapshotGitCommandRuntimeMetrics,
 } from "../utils/run-git-command.js";
 import { DEFAULT_GIT_PROCESS_POLICY } from "../utils/git-process-scheduler.js";
-import type {
-  HubEnrollment,
-  HubEnrollmentResult,
-  HubRelationshipRemote,
-  HubRevocation,
-  HubSocketConnection,
-  HubSocketCredentials,
-  HubSocketEvents,
+import {
+  type HubEnrollment,
+  type HubEnrollmentResult,
+  type HubRelationshipRemote,
+  type HubRevocation,
+  type HubSocketConnection,
+  type HubSocketCredentials,
+  type HubSocketEvents,
 } from "./hub/relationship-remote.js";
 
 interface HeldAgentClose {
@@ -101,6 +107,49 @@ async function listenOnIpv6LoopbackOnly(): Promise<{ server: NetServer; port: nu
   throw new Error("No port is free on both loopback addresses");
 }
 
+/** Leaves a Hub enrollment for startup to finish. The Hub replies once `answered` resolves. */
+async function leavePendingHubEnrollment(
+  paseoHome: string,
+  answered: () => Promise<void>,
+): Promise<HubRelationshipRemote> {
+  await mkdir(paseoHome, { recursive: true });
+  await writeFile(
+    path.join(paseoHome, "hub-relationship.json"),
+    `${JSON.stringify({
+      version: 1,
+      state: "pending",
+      relationship: {
+        daemonId: "daemon-pending-enrollment",
+        idempotencyKey: "enrollment-pending",
+        hubOrigin: "https://hub.test",
+        createdAt: "2026-07-31T00:00:00.000Z",
+        scopes: ["hub.execution.*"],
+      },
+      credential: { secret: "credential" },
+      enrollment: { token: "enrollment-token" },
+      identity: { serverId: "server-pending-enrollment", daemonPublicKey: "public-key" },
+    })}\n`,
+    "utf-8",
+  );
+  return {
+    async enroll(input: HubEnrollment): Promise<HubEnrollmentResult> {
+      await answered();
+      return {
+        daemonId: input.daemonId,
+        permissions: input.permissions,
+        webSocketUrl: "wss://hub.test/daemon",
+      };
+    },
+    async updatePermissions(input) {
+      return { permissions: input.permissions };
+    },
+    async revoke(_input: HubRevocation): Promise<void> {},
+    openSocket(_input: HubSocketCredentials, _events: HubSocketEvents): HubSocketConnection {
+      return { close: () => undefined };
+    },
+  };
+}
+
 describe("paseo daemon bootstrap", () => {
   afterEach(() => {
     vi.restoreAllMocks();
@@ -122,6 +171,9 @@ describe("paseo daemon bootstrap", () => {
       expect(features?.hubRelationship).not.toBe(true);
       expect(features?.tunnelProviders).not.toBe(true);
       expect(features?.workspaceScriptTunnels).not.toBe(true);
+      await expect(
+        local.createAccessInvitation({ targetKind: "new_account", targetLabel: "guest" }),
+      ).rejects.toThrow(/Remote access is disabled/);
       await expect(local.patchDaemonConfig({ browserTools: { enabled: true } })).rejects.toThrow(
         /Browser automation is disabled/,
       );
@@ -666,11 +718,10 @@ describe("paseo daemon bootstrap", () => {
       expect(beforeCors.headers.get("access-control-allow-origin")).toBe(
         "https://before.example.test",
       );
-      const localToken = readLocalCredential(paseoHome);
-      expect(localToken).toBeTruthy();
+      const localRequest = ownerRequest(daemon.getOwnerEndpoint()!);
       const beforeMcp = await fetch(`http://127.0.0.1:${target.port}/_internal/mcp/agents`, {
         method: "POST",
-        headers: { Authorization: `Bearer ${localToken!}` },
+        ...localRequest,
       });
       // Any answer from the agent MCP handler proves the route is live; the handler
       // rejects a body-less POST as an unsupported media type.
@@ -742,7 +793,7 @@ describe("paseo daemon bootstrap", () => {
         (
           await fetch(`http://127.0.0.1:${target.port}/_internal/mcp/agents`, {
             method: "POST",
-            headers: { Authorization: `Bearer ${localToken!}` },
+            ...localRequest,
           })
         ).status,
       ).toBe(404);
@@ -1053,21 +1104,16 @@ describe("paseo daemon bootstrap", () => {
     }
   });
 
-  test("closes paseo.db when an earlier shutdown step fails", async () => {
-    const daemonHandle = await createTestPaseoDaemon();
-    const credentialPath = path.join(daemonHandle.paseoHome, "local-credential");
-    try {
-      // A directory where the local credential belongs makes the first shutdown step throw.
-      await rm(credentialPath, { force: true });
-      await mkdir(path.join(credentialPath, "blocked"), { recursive: true });
-      await expect(daemonHandle.daemon.stop()).rejects.toThrow();
-      await expect(access(path.join(daemonHandle.paseoHome, "paseo.db-wal"))).rejects.toMatchObject(
-        { code: "ENOENT" },
-      );
-    } finally {
-      await rm(credentialPath, { recursive: true, force: true });
-      await daemonHandle.close();
+  test("removes the owner socket on shutdown", async () => {
+    const daemon = await createTestPaseoDaemon();
+    const endpoint = daemon.ownerEndpoint!;
+    await daemon.daemon.stop();
+    if (process.platform !== "win32") {
+      await expect(access(endpoint)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
     }
+    await daemon.close();
   });
 
   test("daemon websocket upgrades cleanly on /ws", async () => {
@@ -1127,52 +1173,8 @@ describe("paseo daemon bootstrap", () => {
   test("relay config changes during Hub enrollment reach the live runtime", async () => {
     const paseoHomeRoot = await mkdtemp(path.join(os.tmpdir(), "paseo-relay-startup-"));
     const paseoHome = path.join(paseoHomeRoot, ".paseo");
-    await mkdir(paseoHome, { recursive: true });
-    await writeFile(
-      path.join(paseoHome, "hub-relationship.json"),
-      `${JSON.stringify({
-        version: 1,
-        state: "pending",
-        relationship: {
-          daemonId: "daemon-startup-race",
-          idempotencyKey: "enrollment-startup-race",
-          hubOrigin: "https://hub.test",
-          createdAt: "2026-07-31T00:00:00.000Z",
-          scopes: ["hub.execution.*"],
-        },
-        credential: { secret: "credential" },
-        enrollment: { token: "enrollment-token" },
-        identity: { serverId: "server-startup-race", daemonPublicKey: "public-key" },
-      })}\n`,
-      "utf-8",
-    );
-
-    let markEnrollmentStarted: () => void = () => undefined;
-    const enrollmentStarted = new Promise<void>((resolve) => {
-      markEnrollmentStarted = resolve;
-    });
-    let releaseEnrollment: () => void = () => undefined;
-    const enrollmentReleased = new Promise<void>((resolve) => {
-      releaseEnrollment = resolve;
-    });
-    const remote: HubRelationshipRemote = {
-      async enroll(input: HubEnrollment): Promise<HubEnrollmentResult> {
-        markEnrollmentStarted();
-        await enrollmentReleased;
-        return {
-          daemonId: input.daemonId,
-          permissions: input.permissions,
-          webSocketUrl: "wss://hub.test/daemon",
-        };
-      },
-      async updatePermissions(input) {
-        return { permissions: input.permissions };
-      },
-      async revoke(_input: HubRevocation): Promise<void> {},
-      openSocket(_input: HubSocketCredentials, _events: HubSocketEvents): HubSocketConnection {
-        return { close: () => undefined };
-      },
-    };
+    const enrollment = gate();
+    const remote = await leavePendingHubEnrollment(paseoHome, () => enrollment.pass());
     const config: PaseoDaemonConfig = {
       listen: "127.0.0.1:0",
       paseoHome,
@@ -1198,7 +1200,7 @@ describe("paseo daemon bootstrap", () => {
     let client: DaemonClient | null = null;
 
     try {
-      await enrollmentStarted;
+      await enrollment.entered;
       const listenTarget = daemon.getListenTarget();
       if (!listenTarget || listenTarget.type !== "tcp") {
         throw new Error("Expected daemon TCP listener during Hub enrollment");
@@ -1209,18 +1211,88 @@ describe("paseo daemon bootstrap", () => {
       });
       await client.connect();
       await client.patchDaemonConfig({ relay: { enabled: true } });
-      releaseEnrollment();
+      enrollment.release();
       await starting;
 
       const status = await client.getDaemonStatus();
       expect(status.relay?.enabled).toBe(true);
     } finally {
-      releaseEnrollment();
+      enrollment.release();
       await starting.catch(() => undefined);
       await client?.close().catch(() => undefined);
       await daemon.stop().catch(() => undefined);
       await rm(paseoHomeRoot, { recursive: true, force: true });
     }
+  });
+
+  test("a failed startup keeps the resumes it had not started for the next start", async () => {
+    const paseoHomeRoot = await mkdtemp(path.join(os.tmpdir(), "paseo-resume-rollback-"));
+    onTestFinished(() => rm(paseoHomeRoot, { recursive: true, force: true }));
+    const paseoHome = path.join(paseoHomeRoot, ".paseo");
+    const agentStoragePath = path.join(paseoHome, "agents");
+    const seeded = new AgentStorage(agentStoragePath, pino({ level: "silent" }));
+    const createdAt = "2026-07-31T00:00:00.000Z";
+    for (let index = 0; index < 6; index++) {
+      await seeded.upsert(
+        parseStoredAgentRecord({
+          id: randomUUID(),
+          provider: "codex",
+          cwd: paseoHomeRoot,
+          lastStatus: "running",
+          createdAt,
+          updatedAt: createdAt,
+        }),
+      );
+    }
+    let loading = 0;
+    const loads = gate();
+    const codex = createTestAgentClient("codex", {
+      beforeCreateSession: async () => {
+        loading += 1;
+        if (loading === 4) loads.enter();
+        await loads.released;
+      },
+    });
+    // Rollback shuts providers down, which lets the resumes it interrupted finish.
+    codex.shutdown = async () => loads.release();
+    const speechService: SpeechService = {
+      ...createSpeechService({ logger: pino({ level: "silent" }) }),
+      // Speech starts last, so this fails a startup that has already begun its resumes.
+      start: () => {
+        throw new Error("speech failed to start");
+      },
+    };
+    const daemon = await createPaseoDaemon(
+      {
+        listen: "127.0.0.1:0",
+        paseoHome,
+        corsAllowedOrigins: [],
+        mcpEnabled: false,
+        agentClients: { ...createTestAgentClients(), codex },
+        agentStoragePath,
+        relayEnabled: false,
+        appBaseUrl: "https://app.paseo.sh",
+        resumeOnStartup: true,
+      },
+      pino({ level: "silent" }),
+      {
+        builtinPlugins: new BuiltinPluginLoader(undefined, []),
+        lazyTerminalWorker: true,
+        speechService,
+        // Startup waits for this enrollment, so every resume slot is taken when it goes on.
+        hubRelationshipRemote: await leavePendingHubEnrollment(paseoHome, () => loads.entered),
+      },
+    );
+    onTestFinished(async () => {
+      loads.release();
+      // The failed start has already torn most of this down.
+      await Promise.allSettled([daemon.stop()]);
+    });
+
+    await expect(daemon.start()).rejects.toThrow("speech failed to start");
+
+    const stored = await new AgentStorage(agentStoragePath, pino({ level: "silent" })).listAll();
+    expect(stored.filter((record) => record.resumeOnStartup)).toHaveLength(2);
   });
 
   test("stops new connections and agent registrations before closing agents", async () => {
@@ -1312,15 +1384,14 @@ export default function contribute(plugin: unknown) {
     const daemonHandle = await createTestPaseoDaemon({
       logger,
       mcpDebug: true,
+      auth: { password: await hash("test-owner-password", 4) },
     });
 
     try {
-      const localToken = readLocalCredential(daemonHandle.paseoHome);
-      expect(localToken).toBeTruthy();
       const response = await fetch(`http://127.0.0.1:${daemonHandle.port}/_internal/mcp/agents`, {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${localToken!}`,
+          Authorization: "Bearer test-owner-password",
           Accept: "application/json, text/event-stream",
           "Content-Type": "application/json",
         },
@@ -1340,8 +1411,8 @@ export default function contribute(plugin: unknown) {
       expect(logs).toContain("[redacted]");
       expect(logs).toContain('"method":"tools/call"');
       expect(logs).toContain('"hasParams":true');
-      expect(logs).not.toContain(localToken!);
       expect(logs).not.toContain("secret-body-token");
+      expect(logs).not.toContain("test-owner-password");
       expect(logs).not.toContain("apiKey");
     } finally {
       await daemonHandle.close();
@@ -1693,16 +1764,19 @@ test("disabled recovery closes stale active records without resuming sessions", 
       updatedAt: timestamp,
     }),
   );
-  await new FileBackedWorkspaceRegistry(path.join(registryDir, "workspaces.json"), logger).upsert(
-    createPersistedWorkspaceRecord({
-      workspaceId: "existing-workspace",
-      projectId: "existing-project",
-      cwd: root,
-      kind: "directory",
-      displayName: "Existing",
-      createdAt: timestamp,
-      updatedAt: timestamp,
-    }),
+  await writeFile(
+    path.join(registryDir, "workspaces.json"),
+    JSON.stringify([
+      createPersistedWorkspaceRecord({
+        workspaceId: "existing-workspace",
+        projectId: "existing-project",
+        cwd: root,
+        kind: "directory",
+        displayName: "Existing",
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      }),
+    ]),
   );
   const records: StoredAgentRecord[] = ["running", "initializing", "idle", "error", "closed"].map(
     (status, index) => ({
@@ -1727,10 +1801,14 @@ test("disabled recovery closes stale active records without resuming sessions", 
   );
   for (const record of records) await storage.upsert(record);
   let sessionsCreated = 0;
+  let sessionsResumed = 0;
   const handle = await createTestPaseoDaemon({
     paseoHomeRoot: root,
     resumeOnStartup: false,
     agentClients: createTestAgentClients({
+      beforeResumeSession: async () => {
+        sessionsResumed++;
+      },
       beforeCreateSession: async () => {
         sessionsCreated++;
       },
@@ -1738,14 +1816,11 @@ test("disabled recovery closes stale active records without resuming sessions", 
   });
   const client = new DaemonClient({ url: `ws://127.0.0.1:${handle.port}/ws` });
   try {
-    const expected = records.map((record) => ({
-      ...record,
-      resumeOnStartup: false,
-      lastStatus:
-        record.lastStatus === "running" || record.lastStatus === "initializing"
-          ? "closed"
-          : record.lastStatus,
-    }));
+    const expected = records.map((record) =>
+      record.lastStatus === "running" || record.lastStatus === "initializing"
+        ? { ...record, resumeOnStartup: false, lastStatus: "closed" as const }
+        : record,
+    );
     expect(
       (await handle.daemon.agentStorage.listAll()).sort((a, b) => a.id.localeCompare(b.id)),
     ).toEqual(expected.sort((a, b) => a.id.localeCompare(b.id)));
@@ -1757,11 +1832,21 @@ test("disabled recovery closes stale active records without resuming sessions", 
     ).toEqual(expected);
     expect(handle.daemon.agentManager.listAgents()).toEqual([]);
     expect(sessionsCreated).toBe(0);
+    expect(sessionsResumed).toBe(0);
     await client.connect();
     const snapshot = await client.fetchAgents({ filter: { includeArchived: true } });
     expect(
       Object.fromEntries(snapshot.entries.map((entry) => [entry.agent.id, entry.agent.status])),
     ).toEqual(Object.fromEntries(expected.map((record) => [record.id, record.lastStatus])));
+    const closedId = records.find((record) => record.lastStatus === "closed")!.id;
+    const beforeStop = structuredClone(await handle.daemon.agentStorage.get(closedId));
+    await expect(client.cancelAgent(closedId)).resolves.toBeUndefined();
+    await expect(client.cancelAgent(closedId)).resolves.toBeUndefined();
+    expect(await handle.daemon.agentStorage.get(closedId)).toEqual(beforeStop);
+    expect(handle.daemon.agentManager.listAgents()).toEqual([]);
+    expect(sessionsCreated).toBe(0);
+    expect(sessionsResumed).toBe(0);
+    await expect(client.cancelAgent("missing-agent")).rejects.toThrow("not found");
     const opened = await ensureAgentLoaded(records[0]!.id, {
       agentManager: handle.daemon.agentManager,
       agentStorage: handle.daemon.agentStorage,
@@ -1769,6 +1854,7 @@ test("disabled recovery closes stale active records without resuming sessions", 
     });
     expect(opened.id).toBe(records[0]!.id);
     expect(opened.persistence?.sessionId).toBe("session-0");
+    expect(sessionsResumed).toBe(1);
     expect(opened.lifecycle).toBe("idle");
     await handle.daemon.agentManager.runAgent(opened.id, "hello");
     expect(handle.daemon.agentManager.getAgent(opened.id)?.lifecycle).toBe("idle");

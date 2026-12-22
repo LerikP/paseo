@@ -25,9 +25,13 @@ agents or workspaces, private helpers and Hub-owned executions retain their own 
 Explicit creation environment overrides are saved with the agent and reapplied when reopening.
 
 Startup chooses candidates before anything else reads or repairs persisted running state, then
-opens connections and resumes every candidate in the background. A provider that is slow to reopen
-holds back only its own agent; a failed reopen is logged. Graceful shutdown records intent before
-closing runtimes.
+opens connections and resumes the candidates in the background, four at a time. A provider that is
+slow to reopen gives up its place after 30 seconds and carries on; a failed reopen is logged.
+Graceful shutdown records intent before closing runtimes, including for agents still in line.
+
+An agent in line counts as working. A prompt replaces its resume once the provider accepts it, or
+once it is queued; Stop, archive and kill cancel it. A refused prompt or a slash command leaves the
+resume in place.
 
 This is best-effort continuation. A crash between saving intent and dispatching a prompt can lose
 or repeat a continuation. Provider resume owns conversation restoration; there is no recovery retry
@@ -347,6 +351,15 @@ return: an undo after it recreates the worktree through workspace recovery. The 
 hides the row by the latest local intent, so a late remove or upsert from a superseded request
 does not flip it back. Tabs and layout are purged only once the undo window closes with the
 archive committed.
+
+A workspace with no project owns its folder, `$PASEO_HOME/workspaces/<workspaceId>`, and archiving
+it deletes that folder. An empty folder goes silently and Restore or Undo recreates it, always
+before the record is unarchived: the reconciler archives an active managed workspace whose folder
+is missing, so the other order would archive it again. A folder with any entry, including `.git`,
+blocks a non-forced archive with `directory.not_empty`, and a forced archive deletes it
+permanently. Restore brings back an empty folder, so a workspace that had become a git checkout
+returns as a plain directory. Clients without `workspace_archive_warnings` skip the check and the
+daemon removes the folder with `rmdir`, which refuses a non-empty one and leaves it on disk.
 
 Opening an archived agent shows it without changing either archive state. Workspace
 **Unarchive**, **Restore**, Undo, and reopening the directory recover the agents closed by that

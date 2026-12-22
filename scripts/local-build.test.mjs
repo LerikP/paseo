@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 import * as policy from "../packages/client/src/fork-policy.ts";
 import { resolvePaseoHome } from "../packages/server/src/server/paseo-home.ts";
+import { DEFAULT_DAEMON_LISTEN } from "../packages/server/src/server/daemon-config-layout.ts";
 
 // Runs before npm ci. Keep this independent of workspace builds and native dependencies.
 const packages = fileURLToPath(new URL("../packages/", import.meta.url));
@@ -19,7 +20,10 @@ test("desktop and CLI cannot replace an upstream installation", () => {
   assert.doesNotMatch(builder, /^\s*- paseo$/m);
   assert.deepEqual(JSON.parse(read("cli/package.json")).bin, { "paseo-local": "bin/paseo" });
   assert.equal(resolvePaseoHome({}), join(homedir(), ".paseo-local"));
-  assert.match(read("server/src/server/persisted-config.ts"), /listen: "127\.0\.0\.1:6768"/);
+  assert.equal(resolvePaseoHome({ PASEO_HOME: "  " }), join(homedir(), ".paseo-local"));
+  assert.equal(DEFAULT_DAEMON_LISTEN, "127.0.0.1:6768");
+  assert.match(read("server/src/server/persisted-config.ts"), /listen: DEFAULT_DAEMON_LISTEN/);
+  assert.match(read("desktop/src/app-scheme.ts"), /APP_SCHEME = "paseo-local"/);
   assert.match(
     read("app/src/runtime/host-runtime.ts"),
     /LOCALHOST_FALLBACK_ENDPOINT = "localhost:6768"/,
@@ -39,7 +43,8 @@ test("upstream integrations stay disconnected at runtime entry points", () => {
     read("server/src/server/speech/speech-runtime.ts"),
     /providers\/openai|startBackgroundDownload/,
   );
-  assert.doesNotMatch(read("cli/src/cli.ts"), /name: "(?:pair|hub)"/);
+  assert.doesNotMatch(read("cli/src/cli.ts"), /name: "(?:pair|hub|access)"/);
+  assert.doesNotMatch(read("cli/src/commands/daemon/index.ts"), /name: "pair"/);
 });
 
 test("no analytics SDK, outbound crash reporter or additional update feed", () => {
