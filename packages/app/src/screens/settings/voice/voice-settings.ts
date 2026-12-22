@@ -10,7 +10,7 @@ import type {
 export type SpeechProvider = "local" | "openai";
 export type SpeechModelKind = "stt" | "tts";
 
-export const SPEECH_PROVIDERS: readonly SpeechProvider[] = ["local", "openai"];
+export const SPEECH_PROVIDERS: readonly SpeechProvider[] = ["local"];
 
 // The three places that use speech. Each carries its own provider settings in config.json
 // under `features.<site>`.
@@ -57,16 +57,6 @@ function toSpeechSite(settings: SpeechSiteSettings): SpeechSite {
   const text = (value: unknown) => (typeof value === "string" && value ? value : undefined);
   if (settings.provider === "local")
     return { provider: "local", model: text(settings.model), language: text(settings.language) };
-  if (settings.provider === "openai") {
-    return {
-      provider: "openai",
-      hasApiKey: settings.hasApiKey === true,
-      baseUrl: text(settings.baseUrl),
-      model: text(settings.model),
-      language: text(settings.language),
-      voice: text(settings.voice),
-    };
-  }
   return { provider: "unknown", id: settings.provider };
 }
 

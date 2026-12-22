@@ -6,6 +6,7 @@ import { fetchQueryOptions, useFetchQuery } from "@/data/query";
 import { useHostFeature } from "@/runtime/host-features";
 import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { pluginUpdatesQueryKey } from "./operations";
+import { allowUpstreamUpdates } from "@getpaseo/client/internal/fork-policy";
 
 // The directory changes when a maintainer publishes, not while someone browses. These queries
 // refetch on mount only once stale, so opening a plugin's page does not fetch them again.
@@ -104,7 +105,7 @@ export function usePluginUpdates(serverId: string) {
       if (!client) throw new Error("Plugin host is offline");
       return client.previewPluginUpdates();
     },
-    enabled: ready && supported,
+    enabled: allowUpstreamUpdates() && ready && supported,
     dataShape: "list",
     staleTimeMs: DIRECTORY_STALE_MS,
     refetchOnMount: true,

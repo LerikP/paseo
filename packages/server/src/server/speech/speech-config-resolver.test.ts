@@ -4,8 +4,27 @@ import { describe, expect, test } from "vitest";
 
 import { PersistedConfigSchema } from "../persisted-config.js";
 import { resolveSpeechConfig } from "./speech-config-resolver.js";
+import { mergeSpeechSettingsPatch, readSpeechSettings } from "./speech-settings.js";
 
 describe("resolveSpeechConfig", () => {
+  test("rejects remote providers on live edits and ignores cloud overrides on reload", () => {
+    const persisted = PersistedConfigSchema.parse({
+      features: { dictation: { stt: { provider: "openai" } } },
+    });
+    expect(() =>
+      mergeSpeechSettingsPatch(persisted, { voiceMode: { tts: { provider: "openai" } } }),
+    ).toThrow(/local/i);
+    const local = mergeSpeechSettingsPatch(persisted, { dictation: { stt: { language: "de" } } });
+    const env = {
+      PASEO_DICTATION_STT_PROVIDER: "openai",
+      PASEO_VOICE_TURN_DETECTION_PROVIDER: "openai",
+    };
+    const { features } = readSpeechSettings(local, env);
+    expect(features.dictation.stt).toEqual({ provider: "local", language: "de" });
+    const result = resolveSpeechConfig({ paseoHome: "/tmp/paseo-home", env, persisted: local });
+    expect(result.openai).toBeUndefined();
+    expect(result.speech.providers.voiceTurnDetection.provider).toBe("local");
+  });
   test("resolves local-first defaults with voice mode off until turned on", () => {
     const paseoHome = "/tmp/paseo-home";
     const persisted = PersistedConfigSchema.parse({});
@@ -104,7 +123,7 @@ describe("resolveSpeechConfig", () => {
       enabled: true,
     });
     expect(result.speech.providers.voiceStt).toEqual({
-      provider: "openai",
+      provider: "local",
       explicit: true,
       enabled: true,
     });
@@ -127,9 +146,7 @@ describe("resolveSpeechConfig", () => {
       dictation: "es",
       voice: "pt",
     });
-    expect(result.openai?.stt?.apiKey).toBe("persisted-key");
-    expect(result.openai?.tts?.apiKey).toBe("env-key");
-    expect(result.openai?.stt?.model).toBe("gpt-4o-transcribe");
+    expect(result.openai).toBeUndefined();
   });
 
   test.each(["local", "openai"])(
@@ -168,7 +185,7 @@ describe("resolveSpeechConfig", () => {
     },
   );
 
-  test("includes local provider config for local turn detection with OpenAI voice STT/TTS", () => {
+  test("replaces legacy cloud recognition and synthesis with local models", () => {
     const persisted = PersistedConfigSchema.parse({
       features: {
         dictation: { enabled: false },
@@ -192,12 +209,12 @@ describe("resolveSpeechConfig", () => {
       enabled: true,
     });
     expect(result.speech.providers.voiceStt).toEqual({
-      provider: "openai",
+      provider: "local",
       explicit: true,
       enabled: true,
     });
     expect(result.speech.providers.voiceTts).toEqual({
-      provider: "openai",
+      provider: "local",
       explicit: true,
       enabled: true,
     });
@@ -206,10 +223,7 @@ describe("resolveSpeechConfig", () => {
       explicit: false,
       enabled: false,
     });
-    // Turn detection is always local, so the local provider config must be
-    // present even when no speech site uses the local provider and no
-    // models directory is configured; otherwise voice mode reports
-    // turn_detection_unavailable.
+    expect(result.openai).toBeUndefined();
     expect(result.speech.local).toEqual({
       modelsDir: path.join("/tmp/paseo-home", "models", "local-speech"),
       models: {

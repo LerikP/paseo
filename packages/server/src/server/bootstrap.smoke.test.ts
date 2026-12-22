@@ -106,6 +106,56 @@ describe("paseo daemon bootstrap", () => {
     vi.restoreAllMocks();
   });
 
+  test("local-only build accepts local CLI but rejects mobile and ignores relay opt-in", async () => {
+    const daemon = await createTestPaseoDaemon({
+      relayEnabled: true,
+      relayEndpoint: "127.0.0.1:9",
+    });
+    const url = `ws://127.0.0.1:${daemon.port}/ws`;
+    const local = new DaemonClient({ url, clientType: "cli" });
+    try {
+      await local.connect();
+      const features = local.getLastServerInfoMessage()?.features;
+      expect(features?.relayConfig).not.toBe(true);
+      expect(features?.tailscale).not.toBe(true);
+      expect(features?.daemonSelfUpdate).not.toBe(true);
+      expect(features?.hubRelationship).not.toBe(true);
+      expect(features?.tunnelProviders).not.toBe(true);
+      expect(features?.workspaceScriptTunnels).not.toBe(true);
+      await expect(local.patchDaemonConfig({ browserTools: { enabled: true } })).rejects.toThrow(
+        /Browser automation is disabled/,
+      );
+      await expect(
+        local.patchDaemonConfig({ tools: { groups: { browser: true } } }),
+      ).rejects.toThrow(/Browser automation is disabled/);
+      expect((await local.getDaemonStatus()).relay?.enabled).toBe(false);
+      expect(await local.getDaemonPairingOffer()).toMatchObject({
+        relayEnabled: false,
+        url: "",
+        qr: null,
+      });
+      const mobile = new WebSocket(url);
+      try {
+        await once(mobile, "open");
+        const closed = once(mobile, "close");
+        mobile.send(
+          JSON.stringify({
+            type: "hello",
+            clientId: "phone",
+            clientType: "mobile",
+            protocolVersion: 1,
+          }),
+        );
+        expect((await closed)[0]).toBe(1008);
+      } finally {
+        mobile.terminate();
+      }
+    } finally {
+      await local.close();
+      await daemon.close();
+    }
+  });
+
   test("switches Tailscale live and requires confirmation from the extra listener", async () => {
     let tailscaleAddress: string | null = null;
     const daemon = await createTestPaseoDaemon({

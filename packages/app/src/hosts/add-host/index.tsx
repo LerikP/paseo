@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useState, useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "zustand";
+import { allowRemoteAccess } from "@getpaseo/client/internal/fork-policy";
 import { AddHostMethodModal } from "./internal/add-host-method-modal";
 import { AddHostModal } from "./internal/add-host-modal";
 import { AddRemoteSshHostModal } from "./internal/add-remote-ssh-host-modal";
@@ -21,7 +22,19 @@ export function AddHostFlowHost() {
   const flow = useContext(Context);
   if (!flow) throw new Error("AddHostFlowHost requires AddHostProvider");
   const session = useStore(flow.store, (state) => state.session);
-  return session ? <AddHostSessionView key={session.id} session={session} /> : null;
+  if (!session) return null;
+  if (!allowRemoteAccess()) {
+    return (
+      <AddHostModal
+        key={session.id}
+        visible
+        onClose={session.close}
+        onCancel={session.close}
+        onSaved={session.complete}
+      />
+    );
+  }
+  return <AddHostSessionView key={session.id} session={session} />;
 }
 
 export function useAddHost({ method, onAdded, onDismiss }: AddHostOptions = {}) {

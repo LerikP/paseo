@@ -9,7 +9,7 @@
     "directory": "packages/cli"
   },
   "bin": {
-    "paseo": "bin/paseo"
+    "paseo-local": "bin/paseo"
   },
   "files": [
     "bin",

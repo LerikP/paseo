@@ -53,7 +53,7 @@ describe("opening Direct connection", () => {
     expect(openDirectConnection()).toEqual({
       mode: "form",
       host: "",
-      port: "6767",
+      port: "6768",
       useTls: false,
       password: "",
     });
@@ -94,7 +94,7 @@ describe("switching from Form to URI", () => {
   it("encodes a password with reserved characters", () => {
     const input = form({ host: "h", password: "a&b=c d" });
     const switched = switchMode(input, "uri");
-    expect(switched).toMatchObject({ uri: "tcp://h:6767?password=a%26b%3Dc+d" });
+    expect(switched).toMatchObject({ uri: "tcp://h:6768?password=a%26b%3Dc+d" });
     expect(switchMode(switched, "form")).toMatchObject({ password: "a&b=c d" });
   });
 
@@ -123,7 +123,7 @@ describe("switching from URI to Form", () => {
   it("parses a partial URI leniently", () => {
     expect(switchMode(uri("tcp://myhost"), "form")).toMatchObject({
       host: "myhost",
-      port: "6767",
+      port: "6768",
     });
     expect(switchMode(uri("myhost:70"), "form")).toMatchObject({ host: "myhost", port: "70" });
     expect(switchMode(uri("tcp://h:6767?pass"), "form")).toEqual({
@@ -193,7 +193,7 @@ describe("typing in Host", () => {
       expect(typeHost(openDirectConnection(), text)).toEqual({
         mode: "form",
         host: text,
-        port: "6767",
+        port: "6768",
         useTls: false,
         password: "",
       });
@@ -205,7 +205,7 @@ describe("typing in Host", () => {
     expect(editHost(typedIpv6, "2001:1234")).toEqual({
       mode: "form",
       host: "2001:1234",
-      port: "6767",
+      port: "6768",
       useTls: false,
       password: "",
     });
@@ -214,7 +214,7 @@ describe("typing in Host", () => {
     expect(editHost(typedUrl, "http://sub.example.com")).toEqual({
       mode: "form",
       host: "http://sub.example.com",
-      port: "6767",
+      port: "6768",
       useTls: false,
       password: "",
     });
@@ -223,7 +223,7 @@ describe("typing in Host", () => {
     expect(editHost(typedHostPort, "my-example.com:6768")).toEqual({
       mode: "form",
       host: "my-example.com:6768",
-      port: "6767",
+      port: "6768",
       useTls: false,
       password: "",
     });
@@ -517,7 +517,7 @@ describe("typing in Host", () => {
     expect(editHost(openDirectConnection(), "localhost:70000")).toMatchObject({
       mode: "form",
       host: "localhost:70000",
-      port: "6767",
+      port: "6768",
     });
   });
 

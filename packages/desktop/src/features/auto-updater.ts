@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { app, autoUpdater as electronAutoUpdater, BrowserWindow } from "electron";
+import { allowUpstreamUpdates } from "@getpaseo/client/internal/fork-policy";
 import { UUID } from "builder-util-runtime";
 import log from "electron-log/main";
 import { autoUpdater } from "electron-updater";
@@ -391,7 +392,7 @@ const appUpdatePacing = createAppUpdatePacing({
 
 const appUpdateService = createAppUpdateService({
   runtime: new ElectronAppUpdateRuntime(),
-  isPackaged: () => app.isPackaged,
+  isPackaged: () => allowUpstreamUpdates() && app.isPackaged,
   now: () => Date.now(),
   bucket: async (version) => rolloutBucket(await getStagingUserId(), version),
   pacing: appUpdatePacing,
@@ -426,7 +427,7 @@ const appUpdateService = createAppUpdateService({
  * update cooldown. Call once when the app is ready. Never rejects.
  */
 export function startAppUpdatePacing(): Promise<void> {
-  if (!app.isPackaged) return Promise.resolve();
+  if (!allowUpstreamUpdates() || !app.isPackaged) return Promise.resolve();
   return appUpdatePacing.start();
 }
 

@@ -1,5 +1,6 @@
 import { isNightlyVersion } from "@getpaseo/protocol/release-track";
 import { isElectronRuntime } from "@/desktop/host";
+import { allowUpstreamUpdates } from "@getpaseo/client/internal/fork-policy";
 import { listenToDesktopEvent, type DesktopEventUnlisten } from "@/desktop/electron/events";
 import { invokeDesktopCommand } from "@/desktop/electron/invoke";
 import { isWeb } from "@/constants/platform";
@@ -93,7 +94,7 @@ function toNumberOr(defaultValue: number, value: unknown): number {
 }
 
 export function shouldShowDesktopUpdateSection(): boolean {
-  return isWeb && isElectronRuntime();
+  return allowUpstreamUpdates() && isWeb && isElectronRuntime();
 }
 
 export function parseLocalDaemonVersionResult(raw: unknown): LocalDaemonVersionResult {

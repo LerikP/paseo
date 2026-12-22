@@ -86,6 +86,7 @@ import type { TurnLivenessTransition } from "@/timeline/turn-liveness";
 import { useWorkspaceSetupStore } from "@/stores/workspace-setup-store";
 import { invalidateCheckoutGitQueriesForServer } from "@/git/query-keys";
 import { queryClient } from "@/data/query-client";
+import { allowBrowserAutomation } from "@getpaseo/client/internal/fork-policy";
 import {
   invalidateServerDataQueriesAfterReconnect,
   mountServerDataPushRouter,
@@ -637,7 +638,9 @@ export async function buildRoutedProbeClientConfig(params: {
 function createDefaultDeps(
   resolveOrigin: (serverId: string) => DaemonClient | null = () => null,
 ): HostRuntimeControllerDeps {
-  const browserHostRegistration = getDesktopBrowserHostRegistration();
+  const browserHostRegistration = allowBrowserAutomation()
+    ? getDesktopBrowserHostRegistration()
+    : null;
   const appCapabilities = {
     // The app lists, opens and resumes workspaces that belong to no project.
     [CLIENT_CAPS.projectlessWorkspaces]: true,
@@ -1949,7 +1952,7 @@ export class HostRuntimeController {
 }
 
 const REGISTRY_STORAGE_KEY = "@paseo:daemon-registry";
-const LOCALHOST_FALLBACK_ENDPOINT = "localhost:6767";
+const LOCALHOST_FALLBACK_ENDPOINT = "localhost:6768";
 const DEFAULT_LOCALHOST_BOOTSTRAP_TIMEOUT_MS = 2500;
 const DEFAULT_PASSWORD_SUBMIT_TIMEOUT_MS = 10_000;
 const E2E_STORAGE_KEY = "@paseo:e2e";

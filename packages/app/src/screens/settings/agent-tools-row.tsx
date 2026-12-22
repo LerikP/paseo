@@ -164,8 +164,8 @@ export function AgentToolsRow({
 }) {
   const { t } = useTranslation();
   const visibleGroups: readonly AgentToolGroupId[] = supportsGroupControls
-    ? AGENT_TOOL_GROUP_ORDER
-    : ["browser"];
+    ? AGENT_TOOL_GROUP_ORDER.filter((group) => group !== "browser")
+    : [];
   const controlsDisabled = Boolean(disabled || isPending);
   const hint = error ?? t("settings.host.orchestration.enableTools.hint");
   const hintStatus = resolveHintStatus(error, isPending);

@@ -35,7 +35,8 @@ describe("server config", () => {
         ),
     );
     expect(reloaded).not.toHaveProperty("auth");
-    expect(reloaded.browserToolsEnabled).toBe(true);
+    expect(reloaded.browserToolsEnabled).toBe(false);
+    expect(reloaded.tools.groups.browser).toBe(false);
     expect(startup.auth?.password).toBeTypeOf("string");
     expect(blockingMs).toBeLessThan(50);
   });
@@ -95,7 +96,7 @@ describe("server config", () => {
     expect(config.providerCatalogRefreshTimeoutMs).toBe(180_000);
   });
 
-  test("resolves reload state from the supplied validated snapshot", async () => {
+  test("rejects browser tools from both legacy and modern settings", async () => {
     const paseoHome = await mkdtemp(path.join(os.tmpdir(), "paseo-config-snapshot-"));
     roots.push(paseoHome);
     const snapshot = loadPersistedConfig(paseoHome);
@@ -103,14 +104,14 @@ describe("server config", () => {
       path.join(paseoHome, "config.json"),
       JSON.stringify({
         ...snapshot,
-        daemon: { ...snapshot.daemon, browserTools: { enabled: true } },
+        daemon: { ...snapshot.daemon, tools: { enabled: true, groups: { browser: true } } },
       }),
     );
 
     expect(resolveConfigFromPersisted(paseoHome, snapshot, { env: {} }).browserToolsEnabled).toBe(
       false,
     );
-    expect(loadConfig(paseoHome, { env: {} }).browserToolsEnabled).toBe(true);
+    expect(loadConfig(paseoHome, { env: {} }).browserToolsEnabled).toBe(false);
   });
 
   test("records mutable and startup launch overrides by persisted leaf", async () => {
@@ -159,15 +160,9 @@ describe("server config", () => {
       name: "OpenAI speech providers",
       providers: { dictation: "openai", voiceStt: "openai", voiceTts: "openai" },
       expected: [
-        "features.dictation.stt.apiKey",
-        "features.dictation.stt.confidenceThreshold",
         "features.dictation.stt.model",
-        "features.voiceMode.stt.apiKey",
-        "features.voiceMode.stt.confidenceThreshold",
         "features.voiceMode.stt.model",
-        "features.voiceMode.tts.apiKey",
         "features.voiceMode.tts.model",
-        "features.voiceMode.tts.voice",
       ],
     },
     {
@@ -175,8 +170,6 @@ describe("server config", () => {
       providers: { dictation: "local", voiceStt: "openai", voiceTts: "local" },
       expected: [
         "features.dictation.stt.model",
-        "features.voiceMode.stt.apiKey",
-        "features.voiceMode.stt.confidenceThreshold",
         "features.voiceMode.stt.model",
         "features.voiceMode.tts.model",
       ],

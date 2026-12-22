@@ -37,7 +37,7 @@ export {
 } from "./persisted-config.js";
 export { getMainListenAddress } from "./listeners.js";
 
-const DEFAULT_PORT = 6767;
+const DEFAULT_PORT = 6768;
 const DEFAULT_RELAY_ENDPOINT = "relay.paseo.sh:443";
 const DEFAULT_APP_BASE_URL = "https://app.paseo.sh";
 const DEFAULT_TRUSTED_PROXIES = ["loopback"];
@@ -343,14 +343,6 @@ function resolveRelayEndpoints(input: ResolveRelayInput): {
 }
 
 function resolveRelayConfig(input: ResolveRelayInput): ResolvedRelay {
-  const environmentEnabled = parseBooleanEnv(input.env.PASEO_RELAY_ENABLED);
-  // COMPAT(relayOptInDefault): daemons whose startup config omitted this field
-  // retain relay-on removal semantics until 2027-01-31. Modern homes use false.
-  const enabled =
-    input.cliRelayEnabled ??
-    environmentEnabled ??
-    input.persisted.daemon?.relay?.enabled ??
-    input.enabledFallback;
   const { endpoint, publicEndpoint } = resolveRelayEndpoints(input);
   const useTls =
     input.cliRelayUseTls ??
@@ -367,8 +359,8 @@ function resolveRelayConfig(input: ResolveRelayInput): ResolvedRelay {
     fallback: useTls,
   });
   return {
-    enabled,
-    enabledMutable: input.cliRelayEnabled === undefined && environmentEnabled === undefined,
+    enabled: false,
+    enabledMutable: false,
     requireProtectedSecurity: input.persisted.daemon?.relay?.requireProtectedSecurity ?? true,
     endpoint,
     publicEndpoint,
@@ -500,7 +492,7 @@ function resolveTrustedProxiesConfig(
 // - host:port (TCP), with optional comma-separated extra TCP listeners
 // - /path/to/socket (Unix socket)
 // - unix:///path/to/socket (Unix socket)
-// Default is TCP at 127.0.0.1:6767
+// Default is TCP at 127.0.0.1:6768
 export function resolveListenAddress(
   env: NodeJS.ProcessEnv,
   cli: CliConfigOverrides | undefined,

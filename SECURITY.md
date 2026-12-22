@@ -1,5 +1,21 @@
 # Security
 
+## Local-only fork
+
+Paseo Local uses `paseo-local`, `~/.paseo-local`, `127.0.0.1:6768`, a separate desktop profile and `paseo-local://` links. Explicit `PASEO_HOME`, `PASEO_HOST`, `--home` and `--host` overrides still apply. Avoid pointing them at another installation. Do not forward the listener through a proxy or tunnel.
+
+This build disables mobile clients, pairing, relay, Hub, SSH hosts, public service tunnels and Expo Push. Saved settings cannot re-enable them. The upstream remote-access instructions below describe the original distribution only.
+
+Install new fork builds manually. Paseo does not check upstream for desktop, daemon, provider or plugin updates. The fork does not ship a usage analytics collector.
+
+Install local speech models explicitly in Voice settings. Dictation and synthesis run locally. Live conversations are disabled because they automatically forward transcripts to an agent. Sending a dictated message still shares its text with the selected agent.
+
+Agents cannot use Paseo's browser automation bridge. This policy does not sandbox agent processes, third-party plugins, repository integrations or manual browsing.
+
+Run `npm run check:local` after upstream merges. CI checks the installation identity, integration entry points and known analytics SDKs before installing dependencies. Review new network calls separately.
+
+## Upstream security model
+
 Paseo follows a client-server architecture, similar to Docker. The daemon runs on your machine and manages your coding agents. Clients (the mobile app, CLI, or web interface) connect to the daemon to monitor and control those agents.
 
 Your code never leaves your machine. Paseo is a local-first tool that connects directly to your development environment.

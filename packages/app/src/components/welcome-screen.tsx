@@ -1,4 +1,5 @@
 import { useAddHost } from "@/hosts/add-host";
+import { allowRemoteAccess } from "@getpaseo/client/internal/fork-policy";
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 import { Pressable, Text, View, ScrollView } from "react-native";
@@ -250,6 +251,9 @@ export function WelcomeScreen() {
     });
   }
 
+  const visibleActions = allowRemoteAccess()
+    ? actions
+    : actions.filter((action) => action.key === "direct-connection");
   const scrollContentContainerStyle = useMemo(
     () => [styles.container, { paddingBottom: theme.spacing[6] + insets.bottom }],
     [theme.spacing, insets.bottom],
@@ -277,7 +281,7 @@ export function WelcomeScreen() {
           </View>
 
           <View style={styles.actions}>
-            {actions.map((action) => (
+            {visibleActions.map((action) => (
               <WelcomeActionButton key={action.key} action={action} />
             ))}
           </View>

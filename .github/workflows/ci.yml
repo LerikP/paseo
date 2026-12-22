@@ -55,6 +55,9 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Check local build boundaries
+        run: npm run check:local
+
       # PR paths come from the GitHub API. Every other event already runs every contract.
       - name: Detect affected CI contracts
         if: github.event_name == 'pull_request'

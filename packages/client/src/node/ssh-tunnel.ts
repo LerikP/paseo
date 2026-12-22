@@ -1,6 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { createServer, type Server, type Socket } from "node:net";
 import { buildSshTunnelArgs, type SshTransportTarget } from "@getpaseo/protocol/ssh-transport";
+import { allowRemoteAccess, REMOTE_DISABLED } from "../fork-policy.js";
 
 const SSH_STDERR_LIMIT = 8192;
 
@@ -34,6 +35,7 @@ export function createSshTunnel(
   target: SshTransportTarget,
   options: SshTunnelOptions = {},
 ): Promise<SshTunnel> {
+  if (!allowRemoteAccess()) return Promise.reject(new Error(REMOTE_DISABLED));
   let server: Server | null = null;
   let socket: Socket | null = null;
   let child: ChildProcessWithoutNullStreams | null = null;

@@ -3,19 +3,7 @@ import { z } from "zod";
 import type { PersistedConfig } from "../persisted-config.js";
 import type { PaseoOpenAIConfig, PaseoSpeechConfig } from "../bootstrap.js";
 import { resolveLocalSpeechConfig } from "./providers/local/config.js";
-import { resolveOpenAiSpeechConfig } from "./providers/openai/config.js";
-import {
-  SpeechProviderIdSchema,
-  type RequestedSpeechProvider,
-  type RequestedSpeechProviders,
-} from "./speech-types.js";
-
-const OptionalSpeechProviderSchema = z
-  .string()
-  .trim()
-  .toLowerCase()
-  .pipe(SpeechProviderIdSchema)
-  .optional();
+import type { RequestedSpeechProvider, RequestedSpeechProviders } from "./speech-types.js";
 
 const OptionalBooleanFlagSchema = z
   .union([z.boolean(), z.string().trim().toLowerCase()])
@@ -36,15 +24,7 @@ const OptionalBooleanFlagSchema = z
     return undefined;
   });
 
-const RequestedSpeechProvidersSchema = z.object({
-  dictationStt: OptionalSpeechProviderSchema.default("local"),
-  voiceTurnDetection: OptionalSpeechProviderSchema.default("local"),
-  voiceStt: OptionalSpeechProviderSchema.default("local"),
-  voiceTts: OptionalSpeechProviderSchema.default("local"),
-});
-
-// Dictation is on unless turned off. Voice mode is opt-in: it downloads its own models and
-// runs a hidden agent, so a host only pays for it once someone turns it on.
+// Models are installed explicitly. Legacy cloud selections use the local defaults.
 export const DICTATION_ENABLED_BY_DEFAULT = true;
 export const VOICE_MODE_ENABLED_BY_DEFAULT = false;
 
@@ -115,12 +95,9 @@ function buildFeatureProviderInputs(params: {
   };
 }
 
-function buildRequestedFeatureProvider(
-  inputs: FeatureProviderInputs,
-  parsedValue: z.infer<typeof SpeechProviderIdSchema>,
-): RequestedSpeechProvider {
+function buildRequestedFeatureProvider(inputs: FeatureProviderInputs): RequestedSpeechProvider {
   return {
-    provider: parsedValue,
+    provider: "local",
     explicit: inputs.configuredValue !== undefined,
     enabled: inputs.enabled,
   };
@@ -132,21 +109,11 @@ export function resolveRequestedSpeechProviders(params: {
 }): RequestedSpeechProviders {
   const featureProviders = buildFeatureProviderInputs(params);
 
-  const parsed = RequestedSpeechProvidersSchema.parse({
-    dictationStt: featureProviders.dictationStt.configuredValue ?? "local",
-    voiceTurnDetection: featureProviders.voiceTurnDetection.configuredValue ?? "local",
-    voiceStt: featureProviders.voiceStt.configuredValue ?? "local",
-    voiceTts: featureProviders.voiceTts.configuredValue ?? "local",
-  });
-
   return {
-    dictationStt: buildRequestedFeatureProvider(featureProviders.dictationStt, parsed.dictationStt),
-    voiceTurnDetection: buildRequestedFeatureProvider(
-      featureProviders.voiceTurnDetection,
-      parsed.voiceTurnDetection,
-    ),
-    voiceStt: buildRequestedFeatureProvider(featureProviders.voiceStt, parsed.voiceStt),
-    voiceTts: buildRequestedFeatureProvider(featureProviders.voiceTts, parsed.voiceTts),
+    dictationStt: buildRequestedFeatureProvider(featureProviders.dictationStt),
+    voiceTurnDetection: buildRequestedFeatureProvider(featureProviders.voiceTurnDetection),
+    voiceStt: buildRequestedFeatureProvider(featureProviders.voiceStt),
+    voiceTts: buildRequestedFeatureProvider(featureProviders.voiceTts),
   };
 }
 
@@ -170,14 +137,8 @@ export function resolveSpeechConfig(params: {
     providers,
   });
 
-  const openai = resolveOpenAiSpeechConfig({
-    env: params.env,
-    persisted: params.persisted,
-    providers,
-  });
-
   return {
-    openai,
+    openai: undefined,
     speech: {
       providers,
       localModelsDir: local.modelsDir,

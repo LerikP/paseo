@@ -1,4 +1,5 @@
 import type { MutableDaemonConfig, MutableDaemonToolGroups } from "@getpaseo/protocol/messages";
+import { allowBrowserAutomation } from "@getpaseo/client/internal/fork-policy";
 import { DEFAULT_DAEMON_TOOL_GROUPS, type BuiltInToolGroup } from "@getpaseo/protocol/tool-groups";
 
 export type ResolvedDaemonToolGroups = Record<BuiltInToolGroup, boolean>;
@@ -17,7 +18,9 @@ export function normalizeDaemonToolGroups(
     schedules: groups?.schedules ?? DEFAULT_DAEMON_TOOL_GROUPS.schedules,
     changeRequests: groups?.changeRequests ?? DEFAULT_DAEMON_TOOL_GROUPS.changeRequests,
     // COMPAT(legacyBrowserToolsConfig): added in v0.18.2, remove after 2027-06-01.
-    browser: groups?.browser ?? legacyBrowserEnabled ?? DEFAULT_DAEMON_TOOL_GROUPS.browser,
+    browser:
+      allowBrowserAutomation() &&
+      (groups?.browser ?? legacyBrowserEnabled ?? DEFAULT_DAEMON_TOOL_GROUPS.browser),
   };
 }
 

@@ -40,7 +40,7 @@ import { z } from "zod";
 
 import {
   createDaemonListeners,
-  parseListenString,
+  parseLocalListener,
   formatListenTarget,
   splitListen,
   type ListenTarget,
@@ -181,6 +181,7 @@ import { withTerminalCreateHook } from "../terminal/terminal-create-hook.js";
 import { applyTerminalAgentHookSetting } from "../terminal/agent-hooks/terminal-agent-hook-setting.js";
 import { daemonKeyFingerprint, loadOrCreateDaemonKeyPair } from "./daemon-keypair.js";
 import { createRelayRuntime, type RelayRuntime } from "./relay-runtime.js";
+import { allowBrowserAutomation, allowRemoteAccess } from "@getpaseo/client/internal/fork-policy";
 import { admitSecuredRelaySocket } from "./websocket/secure-relay-ingress.js";
 import type { PushNotifications, PushNotificationSender } from "./push/index.js";
 import { getOrCreateServerId } from "./server-id.js";
@@ -534,7 +535,7 @@ function resolveExpressTrustProxySetting(config: PaseoDaemonConfig): true | stri
 
 function createInitialRelayConfig(config: ResolvedDaemonSettings): MutableDaemonConfig["relay"] {
   return {
-    enabled: config.relayEnabled ?? true,
+    enabled: allowRemoteAccess() && config.relayEnabled === true,
     requireProtectedSecurity: config.relayRequireProtectedSecurity ?? true,
   };
 }
@@ -678,6 +679,9 @@ async function assemblePaseoDaemon({
   timeline,
   agentMessageQueueStore,
 }: PaseoDaemonAssembly): Promise<PaseoDaemon> {
+  const [mainAddress, ...extraAddresses] = splitListen(config.listen);
+  const listenTarget = parseLocalListener(mainAddress);
+  for (const address of extraAddresses) parseLocalListener(address);
   const bootstrapStart = performance.now();
   const elapsed = () => `${(performance.now() - bootstrapStart).toFixed(0)}ms`;
   const daemonVersion = config.daemonVersion ?? resolveDaemonVersion(import.meta.url);
@@ -691,7 +695,7 @@ async function assemblePaseoDaemon({
     });
   logger.info({ elapsed: elapsed() }, "Speech service created");
   const daemonConfigStore = new DaemonConfigStore(config.paseoHome, initialMutableConfig, logger, {
-    relayEnabledMutable: config.relayEnabledMutable ?? true,
+    relayEnabledMutable: allowRemoteAccess() && config.relayEnabledMutable === true,
     startupPersisted: config.configReload?.startupPersisted,
     speech: createSpeechSettingsOwner({
       paseoHome: config.paseoHome,
@@ -721,9 +725,10 @@ async function assemblePaseoDaemon({
   });
   const browserToolsPolicy = new DaemonConfigBrowserToolsPolicy(daemonConfigStore);
   const browserToolsBroker = new BrowserToolsBroker({});
+  const activeBrowserBroker = allowBrowserAutomation() ? browserToolsBroker : undefined;
   const tunnelManager = new TunnelManager({ logger });
   const pluginRuntime: PluginService = new PluginService(logger, daemonConfigStore, daemonVersion, {
-    tunnelManager,
+    tunnelManager: allowRemoteAccess() ? tunnelManager : undefined,
     usageAgents: {
       hasAgent: (id) => agentManager.getAgent(id) !== null,
       usageSession: (id) => agentManager.usageSession(id),
@@ -776,8 +781,6 @@ async function assemblePaseoDaemon({
   // Agent MCP endpoint (/_internal/mcp/agents). Random 256-bit tokens kept strictly in
   // memory and revoked on close, archive, delete, or daemon shutdown.
   const agentMcpTokens = new AgentMcpTokenRegistry();
-
-  const listenTarget = parseListenString(splitListen(config.listen)[0]);
 
   const app = express();
   app.set("trust proxy", resolveExpressTrustProxySetting(config));
@@ -866,7 +869,7 @@ async function assemblePaseoDaemon({
   // CORS - allow same-origin + configured origins
   const fixedAllowedOrigins = [
     // Packaged desktop renderers use the custom paseo:// protocol scheme.
-    "paseo://app",
+    "paseo-local://app",
     // For TCP, add localhost variants
     ...(listenTarget.type === "tcp"
       ? [
@@ -1871,7 +1874,7 @@ async function assemblePaseoDaemon({
     createPaseoWorktree: createAgentCommandDependencies.createPaseoWorktree,
     toolsConfig: getCurrentToolsConfig(),
     browserToolsEnabled: browserToolsPolicy.isEnabled(),
-    browserToolsBroker,
+    browserToolsBroker: activeBrowserBroker,
     paseoToolPolicy:
       runtime.paseoToolPolicy ??
       (runtime.callerAgentId ? agentManager.getPaseoToolPolicy(runtime.callerAgentId) : undefined),
@@ -2153,7 +2156,7 @@ async function assemblePaseoDaemon({
             daemonConfigStore.onFieldChange("appendSystemPrompt", (value) => {
               agentManager.setAppendSystemPrompt(typeof value === "string" ? value : "");
             });
-            const relayEnabled = config.relayEnabled ?? true;
+            const relayEnabled = allowRemoteAccess() && config.relayEnabled === true;
             const relayEndpoint = config.relayEndpoint ?? "relay.paseo.sh:443";
             const relayPublicEndpoint = config.relayPublicEndpoint ?? relayEndpoint;
             const relayUseTls = config.relayUseTls ?? relayEndpoint === "relay.paseo.sh:443";
@@ -2196,7 +2199,8 @@ async function assemblePaseoDaemon({
                 getAllowedOrigins: () => allowedOrigins,
                 getHostnames: () => configuredHostnames,
                 daemonStatusRpc: dependencies.serverFeatureOverrides?.daemonStatusRpc,
-                relayConfig: dependencies.serverFeatureOverrides?.relayConfig,
+                relayConfig:
+                  allowRemoteAccess() && dependencies.serverFeatureOverrides?.relayConfig,
                 startPaused: true,
               },
               workspaceAutoName,
@@ -2233,8 +2237,6 @@ async function assemblePaseoDaemon({
                 listen: formatListenTarget(boundListenTarget ?? listenTarget),
                 getListenStatus: listeners.refreshStatus,
                 isTailscaleEndpoint: listeners.isTailscaleEndpoint,
-                setTailscaleEnabled: (enabled, localEndpoint, confirmed) =>
-                  daemonConfigStore.setTailscaleEnabled(enabled, localEndpoint, confirmed),
                 worktreesRoot: config.worktreesRoot,
                 get appBaseUrl() {
                   return appBaseUrl;
@@ -2252,15 +2254,15 @@ async function assemblePaseoDaemon({
                     daemonConfigStore.get().relay?.requireProtectedSecurity !== false,
                 }),
               },
-              browserToolsBroker,
-              hubRelationships,
+              activeBrowserBroker,
+              allowRemoteAccess() ? hubRelationships : null,
               workspaceSetupRuntime,
               pluginRuntime,
               orchestrationSkills,
               workspaceLabelService,
               workspaceArchiveOperations,
               config.pushNotifications,
-              tunnelManager,
+              allowRemoteAccess() ? tunnelManager : null,
               agentMessageQueueStore,
               mcpServer,
             );
@@ -2286,6 +2288,7 @@ async function assemblePaseoDaemon({
             });
             await listeners.apply(config.listen);
             wsServer.beginAcceptingConnections();
+            if (!allowRemoteAccess()) return;
             const relaySecurityLogger = logger.child({ module: "relay-security" });
             relayRuntime = createRelayRuntime({
               config: {

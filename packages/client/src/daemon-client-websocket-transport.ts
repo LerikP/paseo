@@ -3,7 +3,11 @@ import type {
   WebSocketFactory,
   WebSocketLike,
 } from "./daemon-client-transport-types.js";
-import { isLocalWebSocketUrl } from "@getpaseo/protocol/daemon-endpoints";
+import {
+  isLocalWebSocketUrl,
+  isRelayClientWebSocketUrl,
+} from "@getpaseo/protocol/daemon-endpoints";
+import { allowRemoteAccess, isLocalDaemonHost, REMOTE_DISABLED } from "./fork-policy.js";
 import { DaemonConnectionError } from "./daemon-connection-error.js";
 import { extractRelayMessage } from "./daemon-client-transport-utils.js";
 
@@ -46,6 +50,17 @@ nativeWebSocketFactory.supportsDrain = false;
 
 export function createWebSocketTransportFactory(factory: WebSocketFactory): DaemonTransportFactory {
   return ({ url, headers, protocols }) => {
+    if (!allowRemoteAccess()) {
+      const target = new URL(url);
+      if (
+        target.protocol !== "ws+unix:" &&
+        (!(target.protocol === "ws:" || target.protocol === "wss:") ||
+          !isLocalDaemonHost(target.hostname) ||
+          isRelayClientWebSocketUrl(url))
+      ) {
+        throw new Error(REMOTE_DISABLED);
+      }
+    }
     const ws = factory(url, { headers, protocols });
     if ("binaryType" in ws) {
       try {

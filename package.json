@@ -37,6 +37,7 @@
     "packages/cli"
   ],
   "scripts": {
+    "check:local": "node --test scripts/local-build.test.mjs",
     "dev": "npm run dev:server",
     "dev:win": "powershell ./scripts/dev.ps1",
     "dev:server": "cross-env PASEO_LISTEN=127.0.0.1:6768 ./scripts/dev-daemon.sh",

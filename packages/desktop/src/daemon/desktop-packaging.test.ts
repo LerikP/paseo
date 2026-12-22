@@ -42,11 +42,11 @@ function createFakeMacBundle(options: {
   shimPath: string;
 } {
   const root = mkdtempSync(join(tmpdir(), "paseo-cli-shim-test-"));
-  const appPath = join(root, "Paseo.app");
+  const appPath = join(root, "Paseo Local.app");
   const contentsPath = join(appPath, "Contents");
   const resourcesPath = join(contentsPath, "Resources");
-  const shimPath = join(resourcesPath, "bin", "paseo");
-  const mainPath = join(contentsPath, "MacOS", "Paseo");
+  const shimPath = join(resourcesPath, "bin", "paseo-local");
+  const mainPath = join(contentsPath, "MacOS", "Paseo Local");
   const genericHelperPath = join(
     contentsPath,
     "Frameworks",
@@ -58,10 +58,10 @@ function createFakeMacBundle(options: {
   const pluginHelperPath = join(
     contentsPath,
     "Frameworks",
-    "Paseo Helper (Plugin).app",
+    "Paseo Local Helper (Plugin).app",
     "Contents",
     "MacOS",
-    "Paseo Helper (Plugin)",
+    "Paseo Local Helper (Plugin)",
   );
 
   mkdirSync(dirname(shimPath), { recursive: true });
@@ -152,8 +152,9 @@ describe("desktop packaging", () => {
   it("registers Paseo agent links with the operating system", () => {
     const config = readFileSync(join(packageRoot, "electron-builder.yml"), "utf8");
 
-    expect(config).toContain("name: Paseo agent link");
-    expect(config).toContain("- paseo");
+    expect(config).toContain("appId: local.paseo.desktop");
+    expect(config).toContain("- paseo-local");
+    expect(config).not.toMatch(/^\s*- paseo$/m);
   });
 
   // electron-builder packs production dependencies declared in package.json into
@@ -385,24 +386,24 @@ describe("desktop packaging", () => {
 
     const root = mkdtempSync(join(tmpdir(), "paseo-darwin-smoke-test-"));
     try {
-      const appPath = join(root, "Paseo.app");
+      const appPath = join(root, "Paseo Local.app");
       const pluginHelperExe = join(
         appPath,
         "Contents",
         "Frameworks",
-        "Paseo Helper (Plugin).app",
+        "Paseo Local Helper (Plugin).app",
         "Contents",
         "MacOS",
-        "Paseo Helper (Plugin)",
+        "Paseo Local Helper (Plugin)",
       );
       const genericHelperExe = join(
         appPath,
         "Contents",
         "Frameworks",
-        "Paseo Helper.app",
+        "Paseo Local Helper.app",
         "Contents",
         "MacOS",
-        "Paseo Helper",
+        "Paseo Local Helper",
       );
       const bundledAddon = join(
         appPath,
@@ -428,19 +429,19 @@ describe("desktop packaging", () => {
       const entitlementsByPath = new Map<string, string>([
         [appPath, readFileSync(join(packageRoot, "build", "entitlements.mac.plist"), "utf8")],
         [
-          join(appPath, "Contents", "Frameworks", "Paseo Helper.app"),
+          join(appPath, "Contents", "Frameworks", "Paseo Local Helper.app"),
           readFileSync(join(packageRoot, "build", "entitlements.mac.inherit.plist"), "utf8"),
         ],
         [
-          join(appPath, "Contents", "Frameworks", "Paseo Helper (GPU).app"),
+          join(appPath, "Contents", "Frameworks", "Paseo Local Helper (GPU).app"),
           readFileSync(join(packageRoot, "build", "entitlements.mac.inherit.plist"), "utf8"),
         ],
         [
-          join(appPath, "Contents", "Frameworks", "Paseo Helper (Renderer).app"),
+          join(appPath, "Contents", "Frameworks", "Paseo Local Helper (Renderer).app"),
           readFileSync(join(packageRoot, "build", "entitlements.mac.inherit.plist"), "utf8"),
         ],
         [
-          join(appPath, "Contents", "Frameworks", "Paseo Helper (Plugin).app"),
+          join(appPath, "Contents", "Frameworks", "Paseo Local Helper (Plugin).app"),
           readFileSync(join(packageRoot, "build", "entitlements.mac.plugin.plist"), "utf8"),
         ],
       ]);
@@ -551,10 +552,15 @@ describe("desktop packaging", () => {
           arch: "arm64",
           log: () => {},
           spawnSync: createFakeSpawn({
-            missingRuntimeFlagFor: join(appPath, "Contents", "Frameworks", "Paseo Helper.app"),
+            missingRuntimeFlagFor: join(
+              appPath,
+              "Contents",
+              "Frameworks",
+              "Paseo Local Helper.app",
+            ),
           }),
         }),
-      ).toThrow(/Expected Hardened Runtime flag on Paseo Helper\.app/);
+      ).toThrow(/Expected Hardened Runtime flag on Paseo Local Helper\.app/);
 
       const badEntitlements = new Map(entitlementsByPath);
       badEntitlements.set(
@@ -568,7 +574,7 @@ describe("desktop packaging", () => {
           log: () => {},
           spawnSync: createFakeSpawn({ entitlementsOverride: badEntitlements }),
         }),
-      ).toThrow(/Unexpected macOS entitlements on Paseo\.app/);
+      ).toThrow(/Unexpected macOS entitlements on Paseo Local\.app/);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

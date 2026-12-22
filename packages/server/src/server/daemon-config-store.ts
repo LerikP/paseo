@@ -1,4 +1,5 @@
 import type { createDaemonListeners } from "./listeners.js";
+import { allowBrowserAutomation } from "@getpaseo/client/internal/fork-policy";
 import {
   loadPersistedConfig,
   savePersistedConfigAsync,
@@ -685,14 +686,24 @@ export class DaemonConfigStore {
     });
   }
 
-  private async applySupportedPatch(
-    parsedPatch: SupportedMutableConfigPatch,
-  ): Promise<MutableDaemonConfig> {
+  private validateBuildPolicy(parsedPatch: SupportedMutableConfigPatch): void {
+    if (
+      !allowBrowserAutomation() &&
+      (parsedPatch.tools?.groups?.browser || parsedPatch.browserTools?.enabled)
+    ) {
+      throw new Error("Browser automation is disabled in this build.");
+    }
     if (parsedPatch.relay?.enabled !== undefined && !this.relayEnabledMutable) {
       throw new Error(
         "Relay is controlled by a daemon launch override. Remove PASEO_RELAY_ENABLED or the relay CLI flag before changing it here.",
       );
     }
+  }
+
+  private async applySupportedPatch(
+    parsedPatch: SupportedMutableConfigPatch,
+  ): Promise<MutableDaemonConfig> {
+    this.validateBuildPolicy(parsedPatch);
     const { removeProviders = [], ...submittedPatch } = parsedPatch;
     const patch = this.foldPatchProfiles(submittedPatch);
     const { features: speechPatch, ...configPatch } = patch;

@@ -170,7 +170,7 @@ describe("createSpeechService readiness", () => {
     await runtime.stop();
   });
 
-  it("aborts and joins an in-flight model download when stopped", async () => {
+  it("downloads missing models only on request and cancels the download on stop", async () => {
     let downloadSignal: AbortSignal | undefined;
     ensureSherpaOnnxModelMock.mockImplementation(({ signal }: { signal?: AbortSignal }) => {
       downloadSignal = signal;
@@ -204,7 +204,9 @@ describe("createSpeechService readiness", () => {
     });
     runtime.start();
     await runtime.ready;
-    expect(ensureSherpaOnnxModelMock).toHaveBeenCalledOnce();
+    expect(ensureSherpaOnnxModelMock).not.toHaveBeenCalled();
+    runtime.downloadLocalModel("parakeet-tdt-0.6b-v2-int8");
+    await vi.waitFor(() => expect(ensureSherpaOnnxModelMock).toHaveBeenCalledOnce());
 
     await runtime.stop();
 

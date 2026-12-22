@@ -58,7 +58,9 @@ describe("internal Paseo links", () => {
     ];
 
     for (const entry of cases) {
-      expect(buildInternalLink(entry.target)).toBe(entry.link);
+      const localLink = entry.link.replace("paseo:", "paseo-local:");
+      expect(buildInternalLink(entry.target)).toBe(localLink);
+      expect(parseInternalLink(localLink)).toEqual(entry.target);
       expect(buildInternalLinkRoute(entry.target)).toBe(entry.route);
       expect(parseInternalLink(entry.link)).toEqual(entry.target);
       expect(isPaseoInternalLinkTarget(entry.target)).toBe(true);
@@ -108,6 +110,7 @@ describe("internal Paseo links", () => {
     ];
 
     for (const candidate of rejected) {
+      expect(parseInternalLink(candidate.replace("paseo:", "paseo-local:"))).toBeNull();
       expect(parseInternalLink(candidate), `expected null for ${candidate}`).toBeNull();
     }
   });

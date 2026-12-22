@@ -79,5 +79,7 @@ function resolvePaseoCliShim(binDir: string): string | null {
 }
 
 function paseoCliShimNames(): string[] {
-  return process.platform === "win32" ? ["paseo.cmd", "paseo.exe", "paseo"] : ["paseo"];
+  return process.platform === "win32"
+    ? ["paseo-local.cmd", "paseo-local.exe", "paseo-local"]
+    : ["paseo-local"];
 }

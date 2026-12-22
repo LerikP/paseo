@@ -18,6 +18,7 @@ import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useHostFeature } from "@/runtime/host-features";
 import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { SpeechProviderSheet } from "./speech-provider-sheet";
+import { allowAgentVoice } from "@getpaseo/client/internal/fork-policy";
 import { useLocalSpeechModels } from "./use-local-speech-models";
 import {
   getSpeechSite,
@@ -130,20 +131,18 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
           {siteRow("dictation.stt", t("settings.voice.sites.dictationStt"))}
         </SettingsCard>
       </SettingsSection>
-      <SettingsSection
-        title={t("settings.voice.voiceMode.title")}
-        info={t("settings.voice.voiceMode.info")}
-        testID="voice-voice-mode"
-      >
+      <SettingsSection title={t("settings.voice.sites.voiceModeTts")} testID="voice-voice-mode">
         <SettingsCard>
           <FeatureSwitchRow
-            label={t("settings.voice.voiceMode.enabled")}
-            hint={t("settings.voice.voiceMode.enabledHint")}
+            label={t("settings.voice.sites.voiceModeTts")}
+            hint={t("settings.voice.providers.local")}
             envVar={envOverrides["features.voiceMode.enabled"]}
             value={features.voiceMode.enabled}
             onChange={setVoiceModeEnabled}
           />
-          {siteRow("voiceMode.stt", t("settings.voice.sites.voiceModeStt"))}
+          {allowAgentVoice()
+            ? siteRow("voiceMode.stt", t("settings.voice.sites.voiceModeStt"))
+            : null}
           {siteRow("voiceMode.tts", t("settings.voice.sites.voiceModeTts"))}
         </SettingsCard>
       </SettingsSection>

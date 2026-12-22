@@ -1,4 +1,5 @@
 import type { Logger } from "pino";
+import { allowRemoteAccess } from "@getpaseo/client/internal/fork-policy";
 
 import { createConnectionOfferV2, encodeOfferToFragmentUrl } from "./connection-offer.js";
 import { loadOrCreateDaemonKeyPair } from "./daemon-keypair.js";
@@ -24,7 +25,7 @@ export async function generateLocalPairingOffer(args: {
   includeQr?: boolean;
   logger?: Logger;
 }): Promise<LocalPairingOffer> {
-  const relayEnabled = args.relayEnabled ?? true;
+  const relayEnabled = allowRemoteAccess() && args.relayEnabled === true;
   if (!relayEnabled) {
     return {
       relayEnabled: false,

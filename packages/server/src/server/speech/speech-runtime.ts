@@ -1,4 +1,5 @@
 import type { Logger } from "pino";
+import { allowAgentVoice } from "@getpaseo/client/internal/fork-policy";
 
 import type { PaseoOpenAIConfig, PaseoSpeechConfig } from "../bootstrap.js";
 import type { LocalSpeechModelId } from "./providers/local/config.js";
@@ -7,11 +8,6 @@ import {
   type LocalSpeechModelEntry,
 } from "./providers/local/model-library.js";
 import { initializeLocalSpeechServices } from "./providers/local/runtime.js";
-import {
-  getOpenAiSpeechAvailability,
-  initializeOpenAiSpeechServices,
-  validateOpenAiCredentialRequirements,
-} from "./providers/openai/runtime.js";
 import type { SpeechToTextProvider, TextToSpeechProvider } from "./speech-provider.js";
 import type { RequestedSpeechProviders } from "./speech-types.js";
 import type { TurnDetectionProvider } from "./turn-detection-provider.js";
@@ -60,16 +56,18 @@ function resolveRequestedSpeechProviders(
     voiceTts: { provider: "local", explicit: false, enabled: true },
   };
 
-  const fromConfig = speechConfig?.providers;
-  if (!fromConfig) {
-    return defaults;
-  }
-
+  const providers = speechConfig?.providers ?? defaults;
+  // Synthesis can be used without opening a microphone or starting a voice agent.
   return {
-    dictationStt: fromConfig.dictationStt ?? defaults.dictationStt,
-    voiceTurnDetection: fromConfig.voiceTurnDetection ?? defaults.voiceTurnDetection,
-    voiceStt: fromConfig.voiceStt ?? defaults.voiceStt,
-    voiceTts: fromConfig.voiceTts ?? defaults.voiceTts,
+    ...providers,
+    voiceTurnDetection: {
+      ...providers.voiceTurnDetection,
+      enabled: allowAgentVoice() && providers.voiceTurnDetection.enabled !== false,
+    },
+    voiceStt: {
+      ...providers.voiceStt,
+      enabled: allowAgentVoice() && providers.voiceStt.enabled !== false,
+    },
   };
 }
 
@@ -179,8 +177,6 @@ function buildVoiceFeatureReadiness(params: {
   realtimeVoice: SpeechReadinessState;
   dictation: SpeechReadinessState;
   missingLocalModelIds: LocalSpeechModelId[];
-  backgroundDownloadInProgress: boolean;
-  backgroundDownloadError: string | null;
 }): SpeechReadinessState {
   const enabled = params.realtimeVoice.enabled || params.dictation.enabled;
   if (!enabled) {
@@ -196,31 +192,11 @@ function buildVoiceFeatureReadiness(params: {
 
   if (params.missingLocalModelIds.length > 0) {
     const missingModelIds = [...params.missingLocalModelIds];
-    if (params.backgroundDownloadInProgress) {
-      return {
-        enabled: true,
-        available: false,
-        reasonCode: "model_download_in_progress",
-        message: `Voice features are unavailable while models download in the background (${joinModelIds(missingModelIds)}).`,
-        retryable: true,
-        missingModelIds,
-      };
-    }
-    if (params.backgroundDownloadError) {
-      return {
-        enabled: true,
-        available: false,
-        reasonCode: "model_download_failed",
-        message: `Voice features are unavailable: model download failed (${params.backgroundDownloadError}).`,
-        retryable: false,
-        missingModelIds,
-      };
-    }
     return {
       enabled: true,
       available: false,
       reasonCode: "models_missing",
-      message: `Voice features are unavailable: missing local models (${joinModelIds(missingModelIds)}).`,
+      message: `Download the missing local models in Voice settings (${joinModelIds(missingModelIds)}).`,
       retryable: true,
       missingModelIds,
     };
@@ -338,7 +314,6 @@ export function createSpeechService(
 ): SpeechService {
   const logger = params.logger.child({ module: "speech-runtime" });
   let speechConfig = params.speechConfig ?? null;
-  let openaiConfig = params.openaiConfig;
   let providers = resolveRequestedSpeechProviders(speechConfig);
   let requestedProviders = describeRequestedProviders(providers);
   // The models directory is fixed for the daemon's lifetime; settings changes only pick
@@ -348,20 +323,7 @@ export function createSpeechService(
     : null;
 
   const logReconciliationStart = (): void => {
-    validateOpenAiCredentialRequirements({
-      providers,
-      openaiConfig,
-      logger,
-    });
-    logger.info(
-      {
-        requestedProviders,
-        availability: {
-          openai: getOpenAiSpeechAvailability(openaiConfig),
-        },
-      },
-      "Speech provider reconciliation started",
-    );
+    logger.info({ requestedProviders }, "Local speech provider reconciliation started");
   };
   logReconciliationStart();
 
@@ -377,9 +339,6 @@ export function createSpeechService(
   let localVoiceTtsProvider: TextToSpeechProvider | null = null;
 
   let missingLocalModelIds: LocalSpeechModelId[] = [];
-  let backgroundDownloadInProgress = false;
-  let backgroundDownloadPromise: Promise<void> | null = null;
-  let backgroundDownloadError: string | null = null;
   let stopped = false;
   let monitorTimeout: ReturnType<typeof setTimeout> | null = null;
   let reconcileQueue: Promise<void> = Promise.resolve();
@@ -410,16 +369,14 @@ export function createSpeechService(
       realtimeVoice,
       dictation,
       missingLocalModelIds,
-      backgroundDownloadInProgress,
-      backgroundDownloadError,
     });
     return {
       generatedAt: new Date().toISOString(),
       requiredLocalModelIds: localModelConfig?.defaultModelIds ?? [],
       missingLocalModelIds: [...missingLocalModelIds],
       download: {
-        inProgress: backgroundDownloadInProgress,
-        error: backgroundDownloadError,
+        inProgress: false,
+        error: null,
       },
       realtimeVoice: {
         ...realtimeVoice,
@@ -488,23 +445,11 @@ export function createSpeechService(
       speechConfig,
       logger,
     });
-    const nextOpenAiSpeech = initializeOpenAiSpeechServices({
-      providers,
-      openaiConfig,
-      existing: {
-        turnDetectionService: nextLocalSpeech.turnDetectionService,
-        sttService: nextLocalSpeech.sttService,
-        ttsService: nextLocalSpeech.ttsService,
-        dictationSttService: nextLocalSpeech.dictationSttService,
-      },
-      logger,
-    });
-
     const previousLocalCleanup = localCleanup;
-    turnDetectionService = nextOpenAiSpeech.turnDetectionService;
-    sttService = nextOpenAiSpeech.sttService;
-    ttsService = nextOpenAiSpeech.ttsService;
-    dictationSttService = nextOpenAiSpeech.dictationSttService;
+    turnDetectionService = nextLocalSpeech.turnDetectionService;
+    sttService = nextLocalSpeech.sttService;
+    ttsService = nextLocalSpeech.ttsService;
+    dictationSttService = nextLocalSpeech.dictationSttService;
     localModelConfig = nextLocalSpeech.localModelConfig;
     localVoiceTtsProvider = nextLocalSpeech.localVoiceTtsProvider;
     localCleanup = nextLocalSpeech.cleanup;
@@ -568,54 +513,6 @@ export function createSpeechService(
     }, SPEECH_RUNTIME_MONITOR_INTERVAL_MS);
   };
 
-  const startBackgroundDownload = (): void => {
-    if (stopped || backgroundDownloadInProgress || !modelLibrary) {
-      return;
-    }
-    const modelsDir = modelLibrary.getModelsDir();
-    const modelIds = [...missingLocalModelIds];
-    if (modelIds.length === 0) {
-      return;
-    }
-
-    backgroundDownloadInProgress = true;
-    backgroundDownloadError = null;
-    publishReadinessIfChanged();
-
-    logger.info(
-      {
-        modelsDir,
-        modelIds,
-      },
-      "Starting background download for missing local speech models",
-    );
-
-    backgroundDownloadPromise = (async () => {
-      try {
-        await Promise.all(modelIds.map((modelId) => modelLibrary.download(modelId)));
-        await runReconcile();
-        backgroundDownloadError = null;
-      } catch (error) {
-        backgroundDownloadError = error instanceof Error ? error.message : String(error);
-        publishReadinessIfChanged();
-        logger.error(
-          {
-            err: error,
-            modelIds,
-          },
-          "Background local speech model download failed",
-        );
-      } finally {
-        backgroundDownloadInProgress = false;
-        await refreshMissingLocalModels().catch((error) => {
-          logger.warn({ err: error }, "Failed to refresh local speech model status after download");
-        });
-        publishReadinessIfChanged();
-        scheduleMonitor();
-      }
-    })();
-  };
-
   const runMonitorTick = async (): Promise<void> => {
     if (stopped) {
       return;
@@ -626,18 +523,9 @@ export function createSpeechService(
       if (
         snapshot.voiceFeature.enabled &&
         !snapshot.voiceFeature.available &&
-        missingLocalModelIds.length === 0 &&
-        !backgroundDownloadInProgress
+        missingLocalModelIds.length === 0
       ) {
         await runReconcile();
-      }
-
-      if (
-        missingLocalModelIds.length > 0 &&
-        !backgroundDownloadInProgress &&
-        !backgroundDownloadError
-      ) {
-        startBackgroundDownload();
       }
     } catch (error) {
       logger.warn({ err: error }, "Speech runtime monitor tick failed");
@@ -647,29 +535,23 @@ export function createSpeechService(
     }
   };
 
-  const reconcileAndFetchMissingModels = async (): Promise<void> => {
+  const reconcileAndMonitorModels = async (): Promise<void> => {
     await runReconcile();
     const snapshot = computeReadinessSnapshot();
     if (snapshot.voiceFeature.enabled && !snapshot.voiceFeature.available) {
-      if (missingLocalModelIds.length > 0) {
-        startBackgroundDownload();
-      }
       scheduleMonitor();
     }
   };
 
   const reconfigure = (next: SpeechServiceConfig): void => {
     speechConfig = next.speechConfig ?? null;
-    openaiConfig = next.openaiConfig;
     providers = resolveRequestedSpeechProviders(speechConfig);
     requestedProviders = describeRequestedProviders(providers);
-    // A failure for the previous selection must not block downloading the new one.
-    backgroundDownloadError = null;
     logReconciliationStart();
     if (!started || stopped) {
       return;
     }
-    void reconcileAndFetchMissingModels().catch((error) => {
+    void reconcileAndMonitorModels().catch((error) => {
       logger.error({ err: error }, "Speech runtime failed to apply new configuration");
     });
   };
@@ -710,7 +592,7 @@ export function createSpeechService(
     started = true;
     void (async () => {
       try {
-        await reconcileAndFetchMissingModels();
+        await reconcileAndMonitorModels();
         if (!readySettled) {
           readySettled = true;
           resolveReady();
@@ -733,8 +615,6 @@ export function createSpeechService(
     }
     localCleanup();
     await modelLibrary?.stop();
-    await backgroundDownloadPromise?.catch(() => undefined);
-    backgroundDownloadPromise = null;
   };
 
   return {

@@ -3,7 +3,8 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { UUID } from "builder-util-runtime";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import * as policy from "@getpaseo/client/internal/fork-policy";
 
 const { autoUpdaterMock, getAllWindowsMock, desktopSettingsMock } = vi.hoisted(() => {
   const handlers = new Map<string, Set<(value: unknown) => void>>();
@@ -88,7 +89,25 @@ import {
   shouldUseWindowProgressBar,
 } from "./auto-updater";
 
+it("keeps packaged builds off the release feed, including manual beta checks", async () => {
+  for (const intent of ["automatic", "manual"] as const) {
+    const result = await checkForAppUpdate({
+      currentVersion: "1.2.3",
+      releaseChannel: "beta",
+      intent,
+    });
+    expect(result.hasUpdate).toBe(false);
+  }
+  await downloadAndInstallUpdate({ currentVersion: "1.2.3", releaseChannel: "stable" });
+  expect(autoUpdaterMock.checkForUpdates).not.toHaveBeenCalled();
+  expect(autoUpdaterMock.downloadUpdate).not.toHaveBeenCalled();
+});
+
 describe("checkForAppUpdate", () => {
+  beforeEach(() => {
+    const spy = vi.spyOn(policy, "allowUpstreamUpdates").mockReturnValue(true);
+    return () => spy.mockRestore();
+  });
   it("treats an unpublished channel manifest as an unavailable update", async () => {
     const error = Object.assign(new Error("Cannot find latest-mac.yml"), {
       code: "ERR_UPDATER_CHANNEL_FILE_NOT_FOUND",

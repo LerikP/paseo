@@ -1,4 +1,5 @@
 import { v4 as uuidv4 } from "uuid";
+import { allowAgentVoice } from "@getpaseo/client/internal/fork-policy";
 import { z } from "zod";
 import type pino from "pino";
 import type { ToolPolicy } from "@getpaseo/protocol/agent-types";
@@ -371,6 +372,9 @@ export class VoiceSession {
         "set_voice_mode started",
       );
       if (enabled) {
+        // Live conversations forward transcripts to an agent whose inference may be remote.
+        if (!allowAgentVoice())
+          throw new Error("Live agent voice is disabled. Use local dictation instead.");
         const unavailable = this.resolveVoiceFeatureUnavailableContext("voice_mode");
         if (unavailable) {
           throw new VoiceFeatureUnavailableError(unavailable);

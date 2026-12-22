@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { allowUpstreamUpdates } from "@getpaseo/client/internal/fork-policy";
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ProviderInstallationUpdate } from "@getpaseo/protocol/messages";
@@ -53,6 +54,7 @@ export function useProviderInstallation(input: {
   );
   const checkForUpdates = useCallback(
     async (refresh: boolean) => {
+      if (!allowUpstreamUpdates()) return null;
       if (!client) throw new Error(t("workspace.terminal.hostDisconnected"));
       const result = await client.checkProviderUpdates(provider, { refresh });
       if (result.error) throw new Error(result.error);

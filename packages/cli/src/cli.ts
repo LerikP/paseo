@@ -175,7 +175,7 @@ const COMMAND_MANIFEST: readonly CommandManifestEntry[] = [
   {
     name: "onboard",
     args: [],
-    description: "Run first-time setup, start daemon, and print pairing instructions",
+    description: "Run first-time setup and start the local daemon",
     load: async () => (await import("./commands/onboard.js")).onboardCommand(),
   },
   {
@@ -209,12 +209,6 @@ const COMMAND_MANIFEST: readonly CommandManifestEntry[] = [
     load: async () => (await import("./commands/daemon/reload.js")).daemonReloadCommand(),
   },
   {
-    name: "pair",
-    args: [],
-    description: "Print the daemon pairing QR code and link",
-    load: async () => (await import("./commands/daemon/pair.js")).pairCommand(),
-  },
-  {
     name: "agent",
     args: [],
     description: "Manage agents (advanced operations)",
@@ -225,12 +219,6 @@ const COMMAND_MANIFEST: readonly CommandManifestEntry[] = [
     args: [],
     description: "Manage the Paseo daemon",
     load: async () => (await import("./commands/daemon/index.js")).createDaemonCommand(),
-  },
-  {
-    name: "hub",
-    args: [],
-    description: "Manage Paseo Hub",
-    load: async () => (await import("./commands/hub/index.js")).createHubCommand(),
   },
   {
     name: "terminal",
@@ -317,7 +305,7 @@ function createRootProgram(): Command {
   const program = new Command();
 
   program
-    .name("paseo")
+    .name("paseo-local")
     .description("Paseo CLI - control your AI coding agents from the command line")
     .version(VERSION, "-v, --version", "output the version number")
     // Global output options

@@ -1,7 +1,6 @@
 import { EventEmitter } from "node:events";
 import { describe, expect, test, vi } from "vitest";
 import { WebSocketServer, type WebSocket as ServerSocket } from "ws";
-import { exportPublicKey, generateKeyPair } from "@getpaseo/relay/e2ee";
 import { DaemonClient, DaemonConnectionError } from "./daemon-client.js";
 import { defaultWebSocketFactory } from "./daemon-client-websocket-transport.js";
 import {
@@ -62,7 +61,7 @@ describe("daemon-client transport helpers", () => {
       removeEventListener,
     }));
 
-    const transport = factory({ url: "ws://example.test" });
+    const transport = factory({ url: "ws://localhost" });
     transport.send("hello");
     transport.close(1000, "bye");
 
@@ -80,12 +79,12 @@ describe("daemon-client transport helpers", () => {
     }));
 
     createWebSocketTransportFactory(socketFactory)({
-      url: "ws://example.test",
+      url: "ws://localhost",
       headers: { Authorization: "Bearer shared-secret" },
       protocols: ["paseo.bearer.shared-secret"],
     });
 
-    expect(socketFactory).toHaveBeenCalledWith("ws://example.test", {
+    expect(socketFactory).toHaveBeenCalledWith("ws://localhost", {
       headers: { Authorization: "Bearer shared-secret" },
       protocols: ["paseo.bearer.shared-secret"],
     });
@@ -100,7 +99,7 @@ describe("daemon-client transport helpers", () => {
       removeEventListener: vi.fn(),
     }));
 
-    const transport = factory({ url: "ws://example.test" });
+    const transport = factory({ url: "ws://localhost" });
     let thrown: unknown;
     try {
       transport.send("hello");
@@ -126,7 +125,7 @@ describe("daemon-client transport helpers", () => {
       }),
     };
 
-    const transport = createWebSocketTransportFactory(() => ws)({ url: "ws://example.test" });
+    const transport = createWebSocketTransportFactory(() => ws)({ url: "ws://localhost" });
 
     const onMessage = vi.fn();
     const unsubscribe = transport.onMessage(onMessage);
@@ -150,7 +149,7 @@ describe("daemon-client transport helpers", () => {
     }
 
     const ws = new MockNodeWebSocket();
-    const transport = createWebSocketTransportFactory(() => ws)({ url: "ws://example.test" });
+    const transport = createWebSocketTransportFactory(() => ws)({ url: "ws://localhost" });
 
     expect(() => transport.close(1001, "Connection timed out")).not.toThrow();
   });
@@ -194,7 +193,7 @@ test("native drain capability survives WebSocket and encryption wrappers", async
   const factory = Object.assign(() => ({ readyState: 1, send() {}, close() {} }), {
     supportsDrain: false,
   });
-  const base = createWebSocketTransportFactory(factory)({ url: "ws://test" });
+  const base = createWebSocketTransportFactory(factory)({ url: "ws://localhost" });
   expect(base.supportsDrain).toBe(false);
   const encrypted = createEncryptedTransport(base, {
     daemonPublicKeyB64: "unused-key",
@@ -210,8 +209,8 @@ test("WebSocket transports report whether their bytes stay on this machine", () 
   expect(local("ws://localhost:6767/ws")).toBe(true);
   expect(local("ws://[::1]:6767/ws")).toBe(true);
   expect(local("ws+unix:///tmp/paseo.sock:/ws")).toBe(true);
-  expect(local("ws://192.168.1.12:6767/ws")).toBe(false);
-  expect(local("wss://relay.paseo.sh/ws?serverId=srv")).toBe(false);
+  expect(() => local("ws://192.168.1.12:6767/ws")).toThrow(/Remote access/);
+  expect(() => local("wss://relay.paseo.sh/ws?serverId=srv")).toThrow(/Remote access/);
   // A relay forwards to a daemon that may be anywhere, even when the relay itself is local.
   const encrypted = createEncryptedTransport(factory({ url: "ws://127.0.0.1:8787/ws" }), {
     daemonPublicKeyB64: "unused-key",
@@ -253,48 +252,46 @@ async function silentDaemon() {
 // Node's global WebSocket applies the WHATWG close rules Chromium and Electron apply:
 // close() accepts only 1000 or 3000-4999 and a reason of at most 123 UTF-8 bytes.
 describe("abandoned connections close their WebSocket", () => {
-  test.each([
-    { name: "direct", e2ee: false },
-    { name: "relay E2EE", e2ee: true },
-  ])(
-    "$name: a timed-out attempt sends a close frame before the client reconnects",
-    async ({ e2ee }) => {
-      const daemon = await silentDaemon();
-      const client = new DaemonClient({
-        url: daemon.url,
-        clientId: "cid_abandoned_close_test",
-        webSocketFactory: defaultWebSocketFactory,
-        connectTimeoutMs: 1_500,
-        reconnect: { enabled: true, baseDelayMs: 50, maxDelayMs: 50 },
-        logger: { debug() {}, info() {}, warn() {}, error() {} },
-        ...(e2ee
-          ? {
-              e2ee: {
-                enabled: true,
-                daemonPublicKeyB64: exportPublicKey(generateKeyPair().publicKey),
-              },
-            }
-          : {}),
-      });
-      try {
-        void client.connect().catch(() => {});
-        await vi.waitFor(() => expect(daemon.sockets.length).toBeGreaterThanOrEqual(2), {
-          timeout: 4_000,
-        });
-        const [abandoned] = daemon.sockets;
-        await vi.waitFor(() => expect(abandoned?.closeFrame).not.toBeNull(), { timeout: 500 });
-        expect(abandoned?.closeFrame?.reason).toBe("Connection timed out");
+  test("a saved relay is rejected before opening even a local socket", async () => {
+    const webSocketFactory = vi.fn();
+    const client = new DaemonClient({
+      clientId: "cid_saved_relay",
+      url: "ws://localhost:8787/ws",
+      webSocketFactory,
+      e2ee: { enabled: true, daemonPublicKeyB64: "unused-key" },
+    });
+    await expect(client.connect()).rejects.toThrow(/Remote access/);
+    expect(webSocketFactory).not.toHaveBeenCalled();
+    await client.close();
+  });
 
-        // The newest attempt may still be connecting; aborting it closes without a frame.
-        await client.close();
-        await vi.waitFor(() => expect(daemon.openSockets()).toEqual([]), { timeout: 500 });
-      } finally {
-        await client.close();
-        await daemon.stop();
-      }
-    },
-    10_000,
-  );
+  test("a timed-out attempt sends a close frame before the client reconnects", async () => {
+    const daemon = await silentDaemon();
+    const client = new DaemonClient({
+      url: daemon.url,
+      clientId: "cid_abandoned_close_test",
+      webSocketFactory: defaultWebSocketFactory,
+      connectTimeoutMs: 1_500,
+      reconnect: { enabled: true, baseDelayMs: 50, maxDelayMs: 50 },
+      logger: { debug() {}, info() {}, warn() {}, error() {} },
+    });
+    try {
+      void client.connect().catch(() => {});
+      await vi.waitFor(() => expect(daemon.sockets.length).toBeGreaterThanOrEqual(2), {
+        timeout: 4_000,
+      });
+      const [abandoned] = daemon.sockets;
+      await vi.waitFor(() => expect(abandoned?.closeFrame).not.toBeNull(), { timeout: 500 });
+      expect(abandoned?.closeFrame?.reason).toBe("Connection timed out");
+
+      // The newest attempt may still be connecting; aborting it closes without a frame.
+      await client.close();
+      await vi.waitFor(() => expect(daemon.openSockets()).toEqual([]), { timeout: 500 });
+    } finally {
+      await client.close();
+      await daemon.stop();
+    }
+  }, 10_000);
 
   test("a code or reason the WebSocket API rejects still closes the socket", async () => {
     const daemon = await silentDaemon();

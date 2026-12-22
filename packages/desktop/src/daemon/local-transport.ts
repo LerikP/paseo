@@ -1,12 +1,7 @@
 import { validatePort, validateSshHost } from "@getpaseo/protocol/ssh-transport";
 import { BrowserWindow } from "electron";
 import { WebSocket, type RawData } from "ws";
-import {
-  buildSshProxyArgs,
-  buildSshSpawnEnv,
-  createSshProxy,
-  resolveSshFailureDetail,
-} from "./ssh-proxy.js";
+import { buildSshProxyArgs, buildSshSpawnEnv, resolveSshFailureDetail } from "./ssh-proxy.js";
 
 export interface LocalTransportTarget {
   transportType: "socket" | "pipe";
@@ -176,7 +171,7 @@ export { buildSshSpawnEnv, resolveSshFailureDetail };
 
 async function resolveTransportEndpoint(target: TransportTarget): Promise<TransportEndpoint> {
   if (target.transportType === "ssh") {
-    return createSshProxy(target);
+    throw new Error("SSH connections are disabled in this build.");
   }
   return {
     url: buildLocalWebSocketUrl(target),

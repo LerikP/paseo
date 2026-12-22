@@ -1,4 +1,5 @@
 import { DiffSession } from "./diff/index.js";
+import { allowUpstreamUpdates } from "@getpaseo/client/internal/fork-policy";
 import { type WorkspaceRuntimeStore } from "./workspace-runtime-store/index.js";
 import type { AgentMessageBehavior, AgentMessageDelivery } from "./agent/agent-messages/index.js";
 import {
@@ -3506,6 +3507,9 @@ export class Session {
         return undefined;
       });
     }
+    if (!allowUpstreamUpdates() && msg.type.startsWith("plugin.source.update.")) {
+      throw new Error("Plugin updates are disabled in this build.");
+    }
     if (msg.type === "plugin.source.update.preview.request") {
       if (!this.pluginRuntime) throw new Error("Plugin service is unavailable");
       return this.pluginRuntime
@@ -4101,8 +4105,22 @@ export class Session {
       case "provider.installation.inspect.request":
         return this.providerCatalogSession.handleInspectProviderInstallationRequest(msg);
       case "provider.installation.check_updates.request":
+        if (!allowUpstreamUpdates()) {
+          this.emit({
+            type: "provider.installation.check_updates.response",
+            payload: {
+              requestId: msg.requestId,
+              provider: msg.provider,
+              updateCheck: null,
+              error: null,
+            },
+          });
+          return;
+        }
         return this.providerCatalogSession.handleCheckProviderUpdatesRequest(msg);
       case "provider.installation.update.request":
+        if (!allowUpstreamUpdates())
+          throw new Error("Provider updates are disabled in this build.");
         return this.providerCatalogSession.handleUpdateProviderRequest(msg);
       case "provider.usage.list.request":
         return this.usageSession.handleLegacyList(msg);

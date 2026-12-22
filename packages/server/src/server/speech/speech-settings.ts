@@ -49,9 +49,6 @@ export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.Proce
   };
   recordOverride("features.dictation.enabled", ["PASEO_DICTATION_ENABLED"]);
   recordOverride("features.voiceMode.enabled", ["PASEO_VOICE_MODE_ENABLED"]);
-  recordOverride("features.voiceMode.turnDetection.provider", [
-    "PASEO_VOICE_TURN_DETECTION_PROVIDER",
-  ]);
 
   function readSite(
     site: Record<string, unknown> | undefined,
@@ -61,7 +58,7 @@ export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.Proce
     providerEnv: string,
     localModelEnv: string,
   ) {
-    recordOverride(`${path}.provider`, [providerEnv]);
+    if (env[providerEnv] === provider) recordOverride(`${path}.provider`, [providerEnv]);
     const configured = site?.provider === provider ? site : undefined;
     const { apiKey, ...fields } = configured ?? {};
     const openaiModelEnv = kind === "stt" ? "STT_MODEL" : "TTS_MODEL";
@@ -161,9 +158,10 @@ function mergeSite(
   patch: Record<string, unknown>,
   kind: "stt" | "tts",
 ) {
-  const providerChanged =
-    patch.provider !== undefined && patch.provider !== (current?.provider ?? "local");
-  const next = mergeFields(providerChanged ? undefined : current, patch);
+  if (patch.provider !== undefined && patch.provider !== "local") {
+    throw new Error("Only local speech providers are available in this build.");
+  }
+  const next = mergeFields(current?.provider === "local" ? current : undefined, patch);
   next.provider ??= "local";
   const site = (kind === "stt" ? SpeechSttConfigSchema : SpeechTtsConfigSchema).parse(next);
   if (site.provider === "local" && site.model !== undefined) {
@@ -190,10 +188,12 @@ export function mergeSpeechSettingsPatch(
   }
   if (patch.voiceMode) {
     const { stt, tts, llm, turnDetection, ...rest } = patch.voiceMode;
+    if (llm || (turnDetection?.provider && turnDetection.provider !== "local")) {
+      throw new Error("Only local speech providers are available in this build.");
+    }
     const next = mergeFields(features.voiceMode, rest);
     if (stt) next.stt = mergeSite(features.voiceMode?.stt, stt, "stt");
     if (tts) next.tts = mergeSite(features.voiceMode?.tts, tts, "tts");
-    if (llm) next.llm = mergeFields(features.voiceMode?.llm, llm);
     if (turnDetection)
       next.turnDetection = mergeFields(features.voiceMode?.turnDetection, turnDetection);
     features.voiceMode = PersistedConfigSchema.shape.features.unwrap().shape.voiceMode.parse(next);

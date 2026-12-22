@@ -1,5 +1,6 @@
 import { getErrorMessage } from "@getpaseo/protocol/error-utils";
 import { isNightlyVersion } from "@getpaseo/protocol/release-track";
+import { allowUpstreamUpdates } from "@getpaseo/client/internal/fork-policy";
 import {
   daemonInstallOriginRuntime,
   resolveNpmGlobalPrefix,
@@ -115,4 +116,14 @@ function distTagFor(installedVersion: string): NpmDistTag {
   return isNightlyVersion(installedVersion) ? "nightly" : "latest";
 }
 
-export const daemonSelfUpdater = new DaemonSelfUpdater();
+export const daemonSelfUpdater: Pick<DaemonSelfUpdater, "update"> = allowUpstreamUpdates()
+  ? new DaemonSelfUpdater()
+  : {
+      async update() {
+        return {
+          success: false,
+          error: "Self-update is disabled in this build.",
+          newVersion: null,
+        };
+      },
+    };

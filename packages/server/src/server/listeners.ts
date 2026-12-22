@@ -1,6 +1,7 @@
 import type { Server as HttpServer } from "node:http";
 import { createServer, isIPv4, type Socket } from "node:net";
 import { networkInterfaces } from "node:os";
+import { isLocalDaemonHost } from "@getpaseo/client/internal/fork-policy";
 
 export function formatHostForHttpUrl(host: string): string {
   return host.includes(":") && !host.startsWith("[") ? `[${host}]` : host;
@@ -59,6 +60,14 @@ export function parseListenString(listen: string): ListenTarget {
   throw new Error(`Invalid listen string: ${listen}`);
 }
 
+// Keep parsing separate: legacy addresses can still be displayed and removed.
+export function parseLocalListener(address: string): ListenTarget {
+  const target = parseListenString(address);
+  if (target.type !== "tcp") return target;
+  if (!isLocalDaemonHost(target.host)) throw new Error("Paseo only listens on loopback addresses.");
+  return target.host === "localhost" ? { ...target, host: "127.0.0.1" } : target;
+}
+
 export function formatListenTarget(listenTarget: ListenTarget | null): string | null {
   if (!listenTarget) {
     return null;
@@ -96,7 +105,9 @@ function parseExtra(address: string) {
 export function createExtraListeners(http: HttpServer, retryMs = 2_000) {
   const active = new Map<string, ReturnType<typeof open>>();
   function open(address: string) {
-    const { port, host } = parseExtra(address);
+    const target = parseLocalListener(address);
+    if (target.type !== "tcp") throw new Error("Expected a TCP listener");
+    const { port, host } = target;
     const sockets = new Set<Socket>();
     let retry: ReturnType<typeof setTimeout> | undefined;
     let pending: Promise<void> | null = null;
@@ -317,6 +328,7 @@ export function createDaemonListeners(options: {
     },
     async apply(persisted: string | undefined) {
       const [main, ...addresses] = splitListen(overridden ? listen : (persisted ?? listen));
+      for (const address of [main, ...addresses]) parseLocalListener(address);
       const before = extras.status().map(({ address }) => address);
       const applicable = getMain()?.type === "tcp" ? addresses : [];
       await applyLive(applicable);

@@ -27,6 +27,13 @@ import { createToolHosts } from "./agent/host-operations/index.js";
 import type { PaseoMcpServer } from "./mcp-server/index.js";
 import { DaemonLinkEndpoint, VirtualHostSocket } from "./connected-hosts/index.js";
 import { ConnectedHosts } from "./connected-hosts/index.js";
+import {
+  allowAgentVoice,
+  allowRemoteAccess,
+  allowUpstreamUpdates,
+  isLocalDaemonHost,
+  REMOTE_DISABLED,
+} from "@getpaseo/client/internal/fork-policy";
 import type { CheckoutContext } from "../utils/checkout-git.js";
 import {
   buildConnectedClientsSnapshot,
@@ -523,13 +530,15 @@ function buildServerCapabilities(params: {
           readiness,
         }),
       }),
-      voice: toServerCapabilityState({
-        state: readiness.realtimeVoice,
-        reason: resolveCapabilityReason({
-          state: readiness.realtimeVoice,
-          readiness,
-        }),
-      }),
+      voice: !allowAgentVoice()
+        ? { enabled: false, reason: "Live agent voice is disabled in this build." }
+        : toServerCapabilityState({
+            state: readiness.realtimeVoice,
+            reason: resolveCapabilityReason({
+              state: readiness.realtimeVoice,
+              readiness,
+            }),
+          }),
     },
   };
 }
@@ -738,6 +747,10 @@ function initPushNotifications(
   pushNotifications?: PushNotifications,
   pushNotificationSender?: PushNotificationSender,
 ): { pushNotifications: PushNotifications; pushNotificationSender: PushNotificationSender } {
+  if (!allowRemoteAccess()) {
+    const disabled: PushNotifications = { renew() {}, revoke() {}, async send() {} };
+    return { pushNotifications: disabled, pushNotificationSender: disabled };
+  }
   const notifications =
     pushNotifications ??
     createPushNotifications({
@@ -2367,6 +2380,18 @@ export class VoiceAssistantWebSocketServer {
     message: WSHelloMessage;
     pending: PendingConnection;
   }): Promise<void> {
+    const { message, ws } = params;
+    if (
+      !allowRemoteAccess() &&
+      (message.clientType === "mobile" ||
+        message.clientType === "hub" ||
+        message.clientInfo?.platform === "ios" ||
+        message.clientInfo?.platform === "android")
+    ) {
+      this.clearPendingConnection(ws);
+      ws.close(1008, REMOTE_DISABLED);
+      return Promise.resolve();
+    }
     return this.handleHello(params).catch((error: unknown) => {
       try {
         this.handleRawMessageError({
@@ -2588,7 +2613,7 @@ export class VoiceAssistantWebSocketServer {
         agentRequestReceipts: true,
         workspaceRequestReceipts: true,
         creationLifecycle: true,
-        hubAgentRpc: true,
+        hubAgentRpc: allowRemoteAccess(),
         // COMPAT(toolPolicyEvaluation): added in v0.21.0; remove gate after 2027-06-08.
         toolPolicyEvaluation: true,
         backgroundWorkspaces: true,
@@ -2651,7 +2676,7 @@ export class VoiceAssistantWebSocketServer {
         // COMPAT(pushTokenRevocation): added in v0.3.2, remove gate after 2027-02-10.
         pushTokenRevocation: true,
         // COMPAT(pushNotificationPreferences): added in v0.18.0, remove gate after 2027-06-01.
-        pushNotificationPreferences: true,
+        pushNotificationPreferences: allowRemoteAccess(),
         // COMPAT(plugins): added in v0.3.0, remove gate after 2027-08-07.
         plugins: true,
         pluginManagement: true,
@@ -2659,7 +2684,7 @@ export class VoiceAssistantWebSocketServer {
         pluginRequired: true,
         pluginGitManagement: true,
         pluginSourceInstallation: true,
-        pluginSourceUpdates: true,
+        pluginSourceUpdates: allowUpstreamUpdates(),
         // COMPAT(pluginRegistry): added in v0.16.0, remove gate after 2027-05-15.
         pluginRegistry: true,
         // COMPAT(pluginRegistryScorecards): added in v0.18.2, remove gate after 2027-06-01.
@@ -2750,7 +2775,8 @@ export class VoiceAssistantWebSocketServer {
         // COMPAT(daemonDiagnostics): added in v0.1.100, remove gate after 2026-12-25 once daemon floor >= v0.1.100.
         daemonDiagnostics: true,
         // COMPAT(daemonSelfUpdate): added in v0.1.93, remove gate after 2026-12-13.
-        daemonSelfUpdate: this.daemonRuntimeConfig?.desktopManaged !== true,
+        daemonSelfUpdate:
+          allowUpstreamUpdates() && this.daemonRuntimeConfig?.desktopManaged !== true,
         // COMPAT(terminalsSurviveRestart): added in v0.12.0, remove gate after 2027-04-21.
         terminalsSurviveRestart: true,
         // COMPAT(agentForkContext): added in v0.1.102, remove gate after 2026-12-28.
@@ -2773,7 +2799,7 @@ export class VoiceAssistantWebSocketServer {
         // COMPAT(workspaceMarkUnread): added in v0.5.0, remove after 2027-08-20.
         workspaceMarkUnread: true,
         // COMPAT(hubRelationship): added in v0.1.X, drop the gate when floor >= v0.1.X.
-        hubRelationship: true,
+        hubRelationship: allowRemoteAccess(),
         // COMPAT(projectGithubClone): added in v0.1.108, remove gate after 2027-01-15.
         projectGithubClone: true,
         // COMPAT(workspaceGithubRepositorySearch): added in v0.1.108, remove gate after 2027-01-15.
@@ -4364,6 +4390,18 @@ export function isDaemonOriginAllowed(
   requestHost: string | null,
   allowedOrigins: Set<string>,
 ): boolean {
+  if (!allowRemoteAccess() && origin !== "paseo-local://app") {
+    try {
+      const url = new URL(origin);
+      if (
+        (url.protocol !== "http:" && url.protocol !== "https:") ||
+        !isLocalDaemonHost(url.hostname)
+      )
+        return false;
+    } catch {
+      return false;
+    }
+  }
   return (
     allowedOrigins.has("*") ||
     allowedOrigins.has(origin) ||

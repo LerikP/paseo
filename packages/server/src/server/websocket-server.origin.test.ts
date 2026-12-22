@@ -71,11 +71,21 @@ describe("isDaemonOriginAllowed", () => {
     ).toBe(false);
   });
 
-  test("still allows explicitly configured origins", () => {
+  test("does not trust hosted or opaque origins even with legacy wildcard CORS", () => {
+    const origins = new Set(["*", "https://app.paseo.sh"]);
+    for (const origin of ["https://app.paseo.sh", "https://example.test", "paseo://app", "null"]) {
+      expect(isDaemonOriginAllowed(origin, "localhost:6767", origins)).toBe(false);
+    }
+    expect(
+      isDaemonOriginAllowed("paseo-local://app", "localhost:6768", new Set(["paseo-local://app"])),
+    ).toBe(true);
+  });
+
+  test("only allows explicitly configured loopback origins", () => {
     const configured = new Set(["http://evil.localhost:32775", "http://127.0.0.2:32775"]);
     expect(
       isDaemonOriginAllowed("http://evil.localhost:32775", "localhost:32775", configured),
-    ).toBe(true);
+    ).toBe(false);
     expect(isDaemonOriginAllowed("http://127.0.0.2:32775", "127.0.0.1:32775", configured)).toBe(
       true,
     );

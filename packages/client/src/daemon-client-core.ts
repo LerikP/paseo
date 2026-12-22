@@ -197,6 +197,7 @@ import type {
   MutableDaemonConfigPatch,
 } from "@getpaseo/protocol/messages";
 import { isRelayClientWebSocketUrl } from "@getpaseo/protocol/daemon-endpoints";
+import { allowRemoteAccess, REMOTE_DISABLED } from "./fork-policy.js";
 import {
   asUint8Array,
   decodeTerminalStreamFrame,
@@ -1937,6 +1938,7 @@ export class DaemonClientCore {
   // ============================================================================
 
   async connect(): Promise<void> {
+    this.assertLocalClient();
     if (this.connectionState.status === "disposed") {
       throw new Error("Daemon client is disposed");
     }
@@ -2168,6 +2170,19 @@ export class DaemonClientCore {
         reasonCode: "connect_failed",
       });
       this.rejectConnect(error instanceof Error ? error : new Error(message));
+    }
+  }
+
+  private assertLocalClient(): void {
+    const { clientType, e2ee, url } = this.config;
+    if (
+      !allowRemoteAccess() &&
+      (clientType === "mobile" ||
+        clientType === "hub" ||
+        e2ee?.enabled ||
+        isRelayClientWebSocketUrl(url))
+    ) {
+      throw new Error(REMOTE_DISABLED);
     }
   }
 

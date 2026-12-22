@@ -1,4 +1,9 @@
-export const PASEO_LINK_SCHEME = "paseo:";
+export const PASEO_LINK_SCHEME = "paseo-local:";
+
+// Old links in transcripts stay inside this client. Only the fork scheme is registered with the OS.
+export function isInternalScheme(protocol: string): boolean {
+  return protocol === PASEO_LINK_SCHEME || protocol === "paseo:";
+}
 
 export const INTERNAL_SETTINGS_SECTION_SLUGS = [
   "general",
@@ -66,7 +71,7 @@ export function buildInternalLinkRoute(target: PaseoInternalLinkTarget): string 
 }
 
 export function buildInternalLink(target: PaseoInternalLinkTarget): string {
-  return `paseo:/${buildInternalLinkRoute(target)}`;
+  return `${PASEO_LINK_SCHEME}/${buildInternalLinkRoute(target)}`;
 }
 
 function parseHostTarget(segments: readonly string[]): PaseoInternalLinkTarget | null {
@@ -107,7 +112,7 @@ function parseSettingsTarget(segments: readonly string[]): PaseoInternalLinkTarg
 
 function isPlainInternalUrl(url: URL): boolean {
   return (
-    url.protocol.toLowerCase() === PASEO_LINK_SCHEME &&
+    isInternalScheme(url.protocol.toLowerCase()) &&
     !url.username &&
     !url.password &&
     !url.port &&

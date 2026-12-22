@@ -18,6 +18,7 @@ import type {
 } from "../daemon-client-transport-types.js";
 import { HostTransportBudget } from "./buffering.js";
 import { createSshTunnel, type SshTunnel } from "./ssh-tunnel.js";
+import { allowRemoteAccess, REMOTE_DISABLED } from "../fork-policy.js";
 
 export interface HostTransportOptions {
   webSocketAgent?: (url: string) => Agent | undefined;
@@ -191,6 +192,7 @@ export function createHostTransportFactory(
   const local = isLocalHostTarget(target);
   return (attemptOptions) =>
     deferredTransport({ local, drainOnClose: target.kind === "ssh" }, async (scope) => {
+      if (!allowRemoteAccess() && !local) throw new Error(REMOTE_DISABLED);
       let sshTunnel: SshTunnel | null = null;
       let socketTarget: Extract<HostTarget, { kind: "socket" }>;
       if (target.kind === "ssh") {
