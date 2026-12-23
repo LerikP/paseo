@@ -4,6 +4,8 @@
 
 <h1 align="center">Paseo</h1>
 
+> **Paseo Local fork:** [Build the CLI, local web UI or macOS app](docs/release.md#paseo-local) · [Local-only policy](SECURITY.md#local-only-fork). The installation links below point to upstream Paseo.
+
 <p align="center">
   <a href="README.md">English</a> ·
   <a href="README.zh-CN.md">简体中文</a> ·

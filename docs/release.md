@@ -1,5 +1,75 @@
 # Release
 
+## Paseo Local
+
+Build from the fork's `main` checkout. Use Node.js 22.16+ (tested with 26.5.1), npm 11 and `tar` on macOS or Linux. Run `npm ci --no-audit --no-fund` after checkout and whenever the lockfile or patches change.
+
+### CLI, daemon and local web UI
+
+```sh
+npm run build:local
+```
+
+This checks the [fork policy](../SECURITY.md#local-only-fork), builds the server and CLI from clean outputs, exports the web UI and packs the local workspaces. It writes `Paseo-Local-CLI-<version>.tar.gz` and `SHA256SUMS` to `artifacts/Paseo-Local-CLI-<version>/`. Rebuilding the same version replaces both files. Keep the included lockfile: installing individual `@getpaseo/*` dependencies from npm would mix upstream code into the fork.
+
+Test a fresh install outside the checkout. The first install needs network access. Pick a free loopback port:
+
+```sh
+name="Paseo-Local-CLI-$(node -p 'require("./package.json").version')"
+out="$PWD/artifacts/$name"
+testdir=$(mktemp -d)
+(
+  set -e
+  cd "$out"
+  shasum -a 256 -c SHA256SUMS
+  tar -xzf "$name.tar.gz" -C "$testdir"
+  cd "$testdir/$name"
+  npm ci --omit=dev --no-audit --no-fund
+  npm run cli -- --version
+  PASEO_HOME="$testdir/home" PASEO_LISTEN=127.0.0.1:49862 PASEO_WEB_UI_ENABLED=true npm start
+)
+```
+
+In another terminal, `curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:49862/` should print `200`. Stop with Ctrl+C. For regular use, run `PASEO_WEB_UI_ENABLED=true npm start` in the extracted directory. The defaults are `~/.paseo-local` and `127.0.0.1:6768`.
+
+### macOS desktop (Apple Silicon)
+
+Use Xcode 26+ for the app icon. For development, use `npm run dev:desktop`.
+
+For a standalone app on your own Mac without Developer ID, run from the repository root:
+
+```sh
+npm run build:local:mac
+app="$PWD/artifacts/desktop-local-arm64/mac-arm64/Paseo Local.app"
+ELECTRON_RUN_AS_NODE=1 "$app/Contents/MacOS/Paseo Local" -p 'process.versions.electron'
+"$app/Contents/Resources/bin/paseo-local" --version
+open "$app"
+```
+
+This local target leaves Electron's original binaries in place (`mac.identity=null`). It produces an app directory for local use only. Setting the identity to `-` instead requests ad-hoc signing and can cause the Electron Framework load failure described below.
+
+For distribution, configure Developer ID Application signing and Apple notarization for electron-builder. From the repository root:
+
+```sh
+npm run check:local
+EXPO_NO_TELEMETRY=1 EXPO_NO_DOTENV=1 npm run build:desktop -- \
+  --mac dmg zip --arm64 --publish never -c.forceCodeSigning=true \
+  -c.directories.output="$PWD/artifacts/desktop-arm64"
+app="$PWD/artifacts/desktop-arm64/mac-arm64/Paseo Local.app"
+codesign --verify --deep --strict "$app"
+spctl --assess --type execute --verbose "$app"
+ELECTRON_RUN_AS_NODE=1 "$app/Contents/MacOS/Paseo Local" -p 'process.versions.electron'
+"$app/Contents/Resources/bin/paseo-local" --version
+```
+
+Check that the app itself launches from a fresh install before distributing the DMG or ZIP. On 0.22.4, ad-hoc signing passed `codesign --verify` and the CLI check but macOS rejected Electron Framework at launch. A `dyld` failure in the Electron check means the build is unusable. Check signing and notarization before retrying.
+
+### Fork releases
+
+Use a `local-v<version>` tag on the tested fork commit and attach the verified artifacts to a GitHub Release in the fork. Use a new suffix such as `-2` if that version was already released. The `v*` tags, `release:*` commands and publication process below belong to upstream.
+
+## Upstream release
+
 All workspaces share one version and release together.
 
 ## Two steps

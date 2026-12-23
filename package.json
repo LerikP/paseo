@@ -38,6 +38,8 @@
   ],
   "scripts": {
     "check:local": "node --test scripts/local-build.test.mjs",
+    "build:local": "npm run check:local && npm run build:server:clean && cross-env EXPO_NO_TELEMETRY=1 EXPO_NO_DOTENV=1 npm run build:daemon-web-ui && node scripts/pack-local.mjs",
+    "build:local:mac": "npm run check:local && EXPO_NO_TELEMETRY=1 EXPO_NO_DOTENV=1 CSC_IDENTITY_AUTO_DISCOVERY=false npm run build:desktop -- --mac dir --arm64 --publish never -c.mac.identity=null -c.mac.notarize=false -c.directories.output=\"$PWD/artifacts/desktop-local-arm64\"",
     "dev": "npm run dev:server",
     "dev:win": "powershell ./scripts/dev.ps1",
     "dev:server": "cross-env PASEO_LISTEN=127.0.0.1:6768 ./scripts/dev-daemon.sh",
