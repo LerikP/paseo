@@ -26,7 +26,7 @@ function loadWorkflows() {
         "-ryaml",
         "-rjson",
         "-e",
-        "puts JSON.generate(ARGV.to_h { |path| [path, YAML.safe_load_file(path, aliases: true)] })",
+        "puts JSON.generate(ARGV.to_h { |path| [path, YAML.safe_load(File.read(path), aliases: true)] })",
         ...paths,
       ],
       { cwd: repoRoot, encoding: "utf8" },
@@ -456,9 +456,25 @@ test("a Stable tag still starts every production release workflow", () => {
   ]);
   assert.ok(
     runningJobs(".github/workflows/deploy-website.yml", {
-      github: { event_name: "release", event: { action: "published", release } },
+      github: {
+        repository: "getpaseo/paseo",
+        event_name: "release",
+        event: { action: "published", release },
+      },
     }).length > 0,
   );
+});
+
+test("a local fork release does not publish upstream packages or deploy the website", () => {
+  const tag = "local-v0.22.4";
+  assert.deepEqual(startedWorkflows({ name: "push", tag }), []);
+  const release = { tag_name: tag, prerelease: false, draft: false };
+  const github = {
+    repository: "example/paseo",
+    event_name: "release",
+    event: { action: "published", release },
+  };
+  assert.deepEqual(runningJobs(".github/workflows/deploy-website.yml", { github }), []);
 });
 
 test("release-ios-beta.yml is retired and a Beta tag launches no EAS iOS or npm workflows", () => {
