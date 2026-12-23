@@ -195,6 +195,7 @@ function createGitHubServiceForStatus(
       headRepositorySshUrl: null,
       headRepositoryUrl: null,
       isCrossRepository: false,
+      headTrust: { trusted: true },
     }),
     getCurrentPullRequestStatus: async () => {
       options?.onStatus?.();

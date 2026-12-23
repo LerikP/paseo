@@ -36,6 +36,17 @@ pub enum CursorStyle {
     HollowBlock,
 }
 
+impl CursorStyle {
+    pub(crate) fn raw(self) -> ffi::GhosttyCursorStyle {
+        match self {
+            CursorStyle::Bar => ffi::GHOSTTY_CURSOR_STYLE_BAR,
+            CursorStyle::Block => ffi::GHOSTTY_CURSOR_STYLE_BLOCK,
+            CursorStyle::Underline => ffi::GHOSTTY_CURSOR_STYLE_UNDERLINE,
+            CursorStyle::HollowBlock => ffi::GHOSTTY_CURSOR_STYLE_BLOCK_HOLLOW,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CursorPosition {
     pub column: u16,
@@ -142,6 +153,16 @@ impl RenderState {
     ) -> Result<Frame<'_>, Error> {
         // SAFETY: the caller vouches for the terminal.
         check(unsafe { ffi::ghostty_render_state_update(self.raw, terminal) })?;
+        Ok(self.captured())
+    }
+
+    /// The handle, for capturing from a callback.
+    pub(crate) fn raw(&self) -> ffi::GhosttyRenderState {
+        self.raw
+    }
+
+    /// The frame of the last update.
+    pub(crate) fn captured(&mut self) -> Frame<'_> {
         let mut colors = ffi::GhosttyRenderStateColors {
             size: std::mem::size_of::<ffi::GhosttyRenderStateColors>(),
             ..Default::default()
@@ -153,7 +174,7 @@ impl RenderState {
             cursor: colors.cursor_has_value.then(|| colors.cursor.into()),
             palette: colors.palette.map(Rgb::from),
         };
-        Ok(Frame { state: self })
+        Frame { state: self }
     }
 
     fn read<T>(&self, data: FrameData<T>, out: &mut T) {

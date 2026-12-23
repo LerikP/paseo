@@ -1,7 +1,17 @@
-# paseo-ghostty-vt
+# Paseo Ghostty terminal
 
-A Rust terminal engine over the official, unpatched `libghostty-vt`, for native terminal views. It
-depends on no UI framework, so any native host can use it. Nothing links it yet.
+Native terminal views over the official, unpatched `libghostty-vt`.
+
+| Directory                 | What it is                                                          |
+| ------------------------- | ------------------------------------------------------------------- |
+| `crates/paseo-ghostty-vt` | The terminal engine. No UI framework, so any native host can use it |
+| `desktop`                 | The GPUI host, which the GPUI app autolinks                         |
+| `src`                     | The JavaScript bindings                                             |
+
+The GPUI app's terminal pane draws with it, through
+[`terminal-emulator.gpui.tsx`](../app/src/components/terminal-emulator.gpui.tsx).
+
+## Engine
 
 ```rust
 let mut terminal = Terminal::new(TerminalOptions {
@@ -10,6 +20,8 @@ let mut terminal = Terminal::new(TerminalOptions {
     character_widths: CharacterWidths::Graphemes,
     scrollback_lines: 10_000,
     palette: Palette::default(),
+    cursor_style: CursorStyle::Block,
+    cursor_blink: false,
 })?;
 
 terminal.write(pty_output);
@@ -36,6 +48,48 @@ the program has set.
 | A pointer drag  | `Terminal::selection`, then paint `Row::selection`       |
 | A copy shortcut | `Terminal::selection`, then `Selection::text`            |
 
+## GPUI host
+
+`NativeGhosttyTerminal` owns terminals by session id and takes pty output as bytes.
+`PaseoGhosttyTerminalView` shows one of them.
+
+- Pass output through `toExactArrayBuffer`. The module rejects a `Uint8Array`.
+- A view can mount before its session is created, and stays attached across a destroy and create.
+- A view with `presented` false is never repainted. Its terminal keeps taking output.
+- Nothing repaints between `replayBegin` and `replayEnd`, and a view drawn meanwhile keeps its old
+  screen.
+- `fontFamily` takes a CSS font list. The first installed family sets the cell size and the others
+  are its fallbacks. Unset, the view uses 13 px Menlo on macOS and DejaVu Sans Mono elsewhere.
+- The view reports the grid that fits it through `onTerminalResize`. It does not resize the
+  session; the caller does.
+- Keys, pasted text, wheel reports and focus reports come out of `onTerminalInput`, encoded for the
+  modes the program has set.
+
+### Keys and wheel
+
+- The view claims the keys it sends to the program, so React never sees them. The app's shortcuts
+  have to be in `appShortcuts` up front, because React cannot claim a key back.
+- Without the Kitty keyboard protocol, Ctrl+[ and Ctrl- or Shift-Enter send the bytes Paseo's web
+  terminal sends rather than Ghostty's CSI u.
+- The wheel scrolls the history on the normal screen, goes to the program when it tracks the mouse,
+  and becomes arrow keys on the alternate screen. Shift keeps it from the program.
+- Text an input method composes is sent when committed. It is not shown while composing.
+- The pointer selects nothing yet, so Select All does nothing.
+
+### Painting
+
+- While a program is inside synchronized output (DEC 2026), a view shows the screen as it was when
+  that frame began, for up to a second. The library reports each hold as it starts, so a finished
+  frame is not lost when the next one begins before a repaint.
+- Box-drawing and block characters are drawn as rectangles on device pixels. Double lines, dashes
+  and diagonals come from the font.
+- Ghostty's dirty flags have one consumer, the session. Views of a session share its screen and
+  find what changed by comparing rows, so a view never clears a flag another still needs.
+- GPUI's `force_width` moves a glyph only when it lands more than a pixel off, and treats one that
+  advances less than half a cell as a mark on the glyph before. A run that does not come out as one
+  glyph per cell is shaped again cell by cell.
+- SGR blink is not animated.
+
 ## Test
 
 ```sh
@@ -43,8 +97,16 @@ cd crates/paseo-ghostty-vt
 cargo test
 ```
 
-The build needs Node, a Rust toolchain and libclang. It runs `scripts/prepare-libghostty-vt.mjs`,
-which fetches the library on first use.
+The host is tested against the GPUI app's installed React Native GPUI, from the repository root:
+
+```sh
+npm run gpui:install
+node packages/paseo-ghostty-terminal/scripts/test-desktop.mjs
+```
+
+The builds need Node, a Rust toolchain and libclang. They run `scripts/prepare-libghostty-vt.mjs`,
+which fetches the library on first use. The host also needs what the
+[GPUI app](../app/gpui/README.md) needs.
 
 ## Provenance
 

@@ -631,6 +631,8 @@ export interface WorkspaceGitCheckoutReadOptions {
   readSession?: CheckoutReadSession;
   /** Git lane for the fresh checkout read; defaults to the caller's ambient lane. */
   priority?: GitProcessPriority;
+  /** Aborting it keeps the Git commands this read has not spawned yet from starting. */
+  signal?: AbortSignal;
 }
 
 // A higher-priority caller waiting on a merged refresh keeps it out of lower lanes.
@@ -1545,6 +1547,11 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     if (!this.hasLiveGitSnapshot(target)) {
       return false;
     }
+    if (request.includeForge && target.latestGit?.isGit) {
+      return (
+        target.latestForgeLoadedAtMs !== null && snapshotHasLoadedForge(target.latestSnapshot!)
+      );
+    }
     return !this.needsInitialForgeHydration(target, request);
   }
 
@@ -1552,13 +1559,13 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     target: WorkspaceGitTarget,
     request: WorkspaceGitRefreshRequest,
   ): boolean {
+    if (target.latestGit?.isGit) {
+      return request.includeForge && target.latestForgeLoadedAtMs === null;
+    }
     return (
       request.includeForge &&
-      (target.latestGit?.isGit === true ||
-        Boolean(target.latestSnapshot?.vcs?.forge && target.latestSnapshot.vcs.status?.branch)) &&
-      (target.latestForgeLoadedAtMs === null ||
-        !target.latestSnapshot ||
-        !snapshotHasLoadedForge(target.latestSnapshot))
+      Boolean(target.latestSnapshot?.vcs?.forge && target.latestSnapshot.vcs.status?.branch) &&
+      (target.latestForgeLoadedAtMs === null || !snapshotHasLoadedForge(target.latestSnapshot!))
     );
   }
 
@@ -1608,9 +1615,12 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
       worktreesRoot: this.worktreesRoot,
       logger: this.logger,
       readSession: options?.readSession,
-      runGitCommand: runCheckoutReadGit,
+      runGitCommand: (args, commandOptions) =>
+        runCheckoutReadGit(args, { ...commandOptions, signal: options?.signal }),
       metadataReader: this.metadataReader,
     });
+    // Cancelled commands can read as "not a repository", which must not trigger a refresh.
+    options?.signal?.throwIfAborted();
     const identity = gitCheckout?.identity ?? { isGit: false as const };
     const cached = this.getCachedSnapshot(normalizedCwd);
     if (cached && cached.git.isGit !== identity.isGit) {

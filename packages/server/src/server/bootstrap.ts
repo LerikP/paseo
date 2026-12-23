@@ -507,6 +507,8 @@ export interface PaseoDaemonDependencies {
   builtinPlugins?: BuiltinPluginLoader;
   lazyTerminalWorker?: boolean;
   speechService?: SpeechService;
+  /** Where workspace reconciliation reads checkouts. Defaults to the daemon's Git service. */
+  reconciliationCheckouts?: Pick<WorkspaceGitServiceImpl, "getCheckout">;
   getTailscaleNetwork?: () => TailscaleNetwork;
   hubRelationshipRemote?: HubRelationshipRemote;
   hubRelationshipClock?: HubRelationshipClock;
@@ -743,7 +745,7 @@ async function assemblePaseoDaemon({
 }: PaseoDaemonAssembly): Promise<PaseoDaemon> {
   const [mainAddress, ...extraAddresses] = splitListen(config.listen);
   const listenTarget = parseLocalListener(mainAddress);
-  for (const address of extraAddresses) parseLocalListener(address);
+  extraAddresses.forEach((address) => parseLocalListener(address));
   const bootstrapStart = performance.now();
   const elapsed = () => `${(performance.now() - bootstrapStart).toFixed(0)}ms`;
   const daemonVersion = config.daemonVersion ?? resolveDaemonVersion(import.meta.url);
@@ -795,7 +797,7 @@ async function assemblePaseoDaemon({
     usageAgents: {
       hasAgent: (id) => agentManager.getAgent(id) !== null,
       usageSession: (id) => agentManager.usageSession(id),
-      providerEnvironments: () => providerSnapshotManager.listProviderEnvironments(),
+      usageProviders: () => providerSnapshotManager.listUsageProviders(),
       resolveLaunch: (provider) => providerSnapshotManager.resolveUsageLaunch(provider),
       isProviderActive: (provider, options) =>
         providerSnapshotManager.isProviderActiveForUsage(provider, options),
@@ -1419,7 +1421,7 @@ async function assemblePaseoDaemon({
     projectRegistry,
     workspaceRegistry,
     logger,
-    workspaceGitService,
+    workspaceGitService: dependencies.reconciliationCheckouts ?? workspaceGitService,
     onProjectUpdate: (update) => wsServer?.publishProjectUpdate(update),
     onWorkspaceArchived: teardownArchivedWorkspaceRuntime,
     onWorkspacesChanged: async (workspaceIds) => {
@@ -1430,6 +1432,17 @@ async function assemblePaseoDaemon({
       });
     },
   });
+  // Its pass runs Git in project directories and writes the registries, so both teardown paths
+  // wait for it before they close the database and hand those directories back.
+  let reconciliationDisposal: Promise<void> | null = null;
+  const disposeWorkspaceReconciliation = () =>
+    (reconciliationDisposal ??= withTimeout({
+      promise: workspaceReconciliation.dispose(),
+      timeoutMs: AGENT_CLOSE_TIMEOUT_MS,
+      label: "finish workspace reconciliation",
+    }).catch((error) =>
+      logger.warn({ err: error }, "Workspace reconciliation did not finish before shutdown"),
+    ));
   await workspaceReconciliation.start();
   void workspaceReconciliation.reconcileNow().catch((error) => {
     logger.warn({ err: error }, "Initial workspace reconciliation failed");
@@ -2577,6 +2590,7 @@ async function assemblePaseoDaemon({
     } catch (error) {
       // First, as in stop(): the resumes not yet started stay owed to the next start.
       restartRecovery.close();
+      await disposeWorkspaceReconciliation();
       await scheduleService.stop().catch(() => undefined);
       agentMcpTokens.clear();
       await ownerListener?.close().catch(() => undefined);
@@ -2638,7 +2652,8 @@ async function assemblePaseoDaemon({
         .stop()
         .catch((error) => logger.warn({ err: error }, "Failed to stop MCP Server"));
       await hubRelationships.stop();
-      workspaceReconciliation.dispose();
+      // Starts no more Git work from here on; the pass under way is awaited below.
+      void disposeWorkspaceReconciliation();
       scriptHealthMonitor.stop();
       unsubscribeIdleRuntimeCleanup();
       await idleRuntimeCleanup.close();
@@ -2736,6 +2751,7 @@ async function assemblePaseoDaemon({
       projectConfigStore.dispose();
       workspaceFileObserver.dispose();
       wsServer?.closeReceiptStores();
+      await disposeWorkspaceReconciliation();
       // A failed shutdown step must not leave paseo.db open or leak the launcher lease.
       try {
         await timeline.close();
