@@ -12,7 +12,7 @@ npm run build:local
 
 This checks the [fork policy](../SECURITY.md#local-only-fork), builds the server and CLI from clean outputs, exports the web UI and packs the local workspaces. It writes `Paseo-Local-CLI-<version>.tar.gz` and `SHA256SUMS` to `artifacts/Paseo-Local-CLI-<version>/`. Rebuilding the same version replaces both files. Keep the included lockfile: installing individual `@getpaseo/*` dependencies from npm would mix upstream code into the fork.
 
-Test a fresh install outside the checkout. The first install needs network access. Pick a free loopback port:
+Test a fresh install outside the checkout. The first install needs network access. Leave install scripts enabled so the OpenCode SDK patch applies. Run `npm test` in the extracted bundle: it cancels a failed OpenCode event stream and checks `/api/health` on an isolated daemon in the same process. A successful web UI request alone misses unhandled rejections during cancellation.
 
 ```sh
 name="Paseo-Local-CLI-$(node -p 'require("./package.json").version')"
@@ -26,6 +26,7 @@ testdir=$(mktemp -d)
   cd "$testdir/$name"
   npm ci --omit=dev --no-audit --no-fund
   npm run cli -- --version
+  npm test
   PASEO_HOME="$testdir/home" PASEO_LISTEN=127.0.0.1:49862 PASEO_WEB_UI_ENABLED=true npm start
 )
 ```
