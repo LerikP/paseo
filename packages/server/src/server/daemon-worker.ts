@@ -101,10 +101,7 @@ function applyCliFlagOverrides(config: ReturnType<typeof loadConfig>): void {
     }
   };
   if (process.argv.includes("--relay")) {
-    config.relayEnabled = true;
-    config.relayEnabledMutable = false;
-    cli.relayEnabled = true;
-    override("daemon.relay.enabled");
+    throw new Error("Relay is disabled in Paseo Local. Remove --relay.");
   }
   if (process.argv.includes("--no-relay")) {
     config.relayEnabled = false;

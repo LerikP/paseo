@@ -4058,6 +4058,7 @@ export const ptBR: TranslationResources = {
           requestFailedMessage: "Falha ao atualizar o daemon: {{error}}",
           dialogFailedMessage: "Não foi possível abrir o diálogo de confirmação da atualização.",
         },
+        managedPolicy: "Configurações gerenciadas pelo administrador",
         dangerZone: "Zona de perigo",
         remove: {
           title: "Remover host",

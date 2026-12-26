@@ -1,3 +1,5 @@
+import { ManagedPolicyNotice } from "@/components/managed-policy-notice";
+import { useSessionStore } from "@/stores/session-store";
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";
@@ -46,6 +48,9 @@ export function ProviderList({
 }: ProviderListProps) {
   const { t } = useTranslation();
   const canAdd = useCanAddProvider(serverId);
+  const managed = useSessionStore(
+    (state) => state.sessions[serverId]?.serverInfo?.managedPolicy?.providers !== undefined,
+  );
   const { close: closeAddProvider } = addProvider;
   const handleAdded = useCallback(
     (providerId: string) => {
@@ -81,6 +86,7 @@ export function ProviderList({
   // The host is part of the key, so nothing read on one host shows on another.
   const providerKey = useCallback((row: ListedRow) => `${serverId}:${row.id}`, [serverId]);
 
+  if (managed) return <ManagedPolicyNotice serverId={serverId} section="providers" />;
   let body: React.ReactNode;
   if (!canAdd) {
     body = <ProviderNotice message={t("settings.providers.unavailable")} />;

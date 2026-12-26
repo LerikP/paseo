@@ -1010,6 +1010,27 @@ describe("updateSessionServerInfo", () => {
     expect(updated?.localCredentialAuth).toBe(true);
   });
 
+  it("keeps the active policy for settings and accepts older daemons without it", () => {
+    const info = {
+      status: "server_info",
+      serverId: "srv-1",
+      hostname: "devbox",
+      version: "0.22.4",
+    } as const;
+    const managedPolicy = {
+      source: "/etc/paseo-local/policy.json",
+      organization: "Example",
+      reason: "Approved models",
+      version: 1,
+      fingerprint: "a".repeat(64),
+      providers: ["codex"],
+      models: { codex: ["approved"] },
+    };
+    expect(toDaemonServerInfo({ ...info, managedPolicy }).managedPolicy).toEqual(managedPolicy);
+    expect(toDaemonServerInfo({ ...info, managedPolicy: null }).managedPolicy).toBeNull();
+    expect(toDaemonServerInfo(info).managedPolicy).toBeUndefined();
+  });
+
   it("keeps a session with no credential apart from a host that does not name one", () => {
     const info = {
       status: "server_info",

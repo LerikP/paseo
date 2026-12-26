@@ -7,6 +7,8 @@ import {
   type DaemonMcpServerConfig,
   type PersistedConfig,
 } from "./persisted-config.js";
+import { getManagedPolicy } from "./managed-policy.js";
+import { denied } from "./policy-enforcement.js";
 import { ProviderOverrideSchema, ProviderOverridesSchema } from "./agent/provider-launch-config.js";
 import {
   convertLegacyClaudeUltracode,
@@ -690,6 +692,11 @@ export class DaemonConfigStore {
   }
 
   private validateBuildPolicy(parsedPatch: SupportedMutableConfigPatch): void {
+    if (
+      getManagedPolicy()?.rules.providers &&
+      (parsedPatch.providers || parsedPatch.removeProviders?.length)
+    )
+      throw denied("Provider configuration");
     if (
       !allowBrowserAutomation() &&
       (parsedPatch.tools?.groups?.browser || parsedPatch.browserTools?.enabled)

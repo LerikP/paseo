@@ -17,6 +17,7 @@ import { WebSocket } from "ws";
 import { createPaseoDaemon, parseListenString, type PaseoDaemonConfig } from "./bootstrap.js";
 import { BuiltinPluginLoader } from "./plugins/builtin/index.js";
 import { loadConfig } from "./config.js";
+import * as machine from "./managed-policy.js";
 import {
   FileBackedProjectRegistry,
   createPersistedProjectRecord,
@@ -160,6 +161,97 @@ function speechFailingToStart(): SpeechService {
 describe("paseo daemon bootstrap", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  test("managed policy is reported over the wire and locks RPC writes on the running daemon", async () => {
+    const policy = machine.parseManagedPolicy(
+      JSON.stringify({
+        version: 1,
+        organization: "Acme",
+        reason: "Corporate deployment",
+        providers: {},
+        mcpServers: [],
+        plugins: {},
+      }),
+      "policy.json",
+    );
+    const spy = vi.spyOn(machine, "getManagedPolicy").mockReturnValue(policy);
+    onTestFinished(() => {
+      spy.mockRestore();
+    });
+    const daemon = await createTestPaseoDaemon({ agentClients: {} });
+    const client = new DaemonClient({
+      url: "ws://127.0.0.1:" + daemon.port + "/ws",
+      clientType: "cli",
+    });
+    try {
+      await client.connect();
+      expect(client.getLastServerInfoMessage()?.managedPolicy).toMatchObject({
+        organization: "Acme",
+        source: "policy.json",
+        fingerprint: policy.fingerprint,
+        providers: [],
+        plugins: [],
+        mcpServers: 0,
+      });
+      expect(client.getLastServerInfoMessage()?.features?.pluginRegistry).toBe(false);
+      await expect(
+        client.patchDaemonConfig({ providers: { codex: { enabled: true } } }),
+      ).rejects.toThrow(/Acme/);
+      expect((await client.getDaemonStatus()).relay?.enabled).toBe(false);
+    } finally {
+      await client.close();
+      await daemon.close();
+    }
+  });
+
+  test("managed policy selects an approved model and checks new sessions and live changes", async () => {
+    const policy = machine.parseManagedPolicy(
+      JSON.stringify({
+        version: 1,
+        providers: { codex: { models: ["gpt-5.4"], env: { APPROVED: "yes" } } },
+        mcpServers: [],
+        plugins: {},
+      }),
+      "policy.json",
+    );
+    vi.spyOn(machine, "getManagedPolicy").mockReturnValue(policy);
+    const onLaunch = vi.fn();
+    const daemon = await createTestPaseoDaemon({
+      agentClients: createTestAgentClients({ onLaunch }),
+    });
+    try {
+      const manager = daemon.daemon.agentManager;
+      const config = { provider: "codex", cwd: daemon.paseoHome };
+      const options = { workspaceId: undefined };
+      await expect(
+        manager.createAgent({ ...config, model: "gpt-5.4-mini" }, undefined, options),
+      ).rejects.toThrow(/policy.json/);
+      await expect(
+        manager.createAgent(
+          {
+            ...config,
+            mcpServers: { tools: { type: "http", url: "https://tools.example" } },
+          },
+          undefined,
+          options,
+        ),
+      ).rejects.toThrow(/policy.json/);
+      expect(onLaunch).not.toHaveBeenCalled();
+      const agent = await manager.createAgent(config, undefined, options);
+      expect(onLaunch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          config: expect.objectContaining({ provider: "codex", model: "gpt-5.4" }),
+          context: expect.objectContaining({ env: expect.objectContaining({ APPROVED: "yes" }) }),
+        }),
+      );
+      await expect(manager.applyAgentConfig(agent.id, { modelId: "gpt-5.4-mini" })).rejects.toThrow(
+        /policy.json/,
+      );
+      expect(manager.getAgent(agent.id)?.config.model).toBe("gpt-5.4");
+    } finally {
+      await daemon.close();
+    }
   });
 
   test("local-only build accepts local CLI but rejects mobile and ignores relay opt-in", async () => {

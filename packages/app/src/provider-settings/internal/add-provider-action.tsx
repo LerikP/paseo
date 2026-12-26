@@ -1,3 +1,4 @@
+import { useSessionStore } from "@/stores/session-store";
 import Plus from "lucide-react-native/icons/plus";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
@@ -34,7 +35,10 @@ export function useAddProvider(): AddProvider {
 
 /** A provider can only be added while the host is there to write it. */
 export function useCanAddProvider(serverId: string): boolean {
-  return useHostRuntimeIsConnected(serverId) && serverId.length > 0;
+  const managed = useSessionStore(
+    (state) => state.sessions[serverId]?.serverInfo?.managedPolicy?.providers !== undefined,
+  );
+  return useHostRuntimeIsConnected(serverId) && serverId.length > 0 && !managed;
 }
 
 /** The Settings providers list and page, with Add provider as the list's action. */

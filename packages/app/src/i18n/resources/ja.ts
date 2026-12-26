@@ -4041,6 +4041,7 @@ export const ja: TranslationResources = {
           requestFailedMessage: "デーモンの更新に失敗しました: {{error}}",
           dialogFailedMessage: "更新確認ダイアログを開けませんでした。",
         },
+        managedPolicy: "管理者によって管理されています",
         dangerZone: "危険ゾーン",
         remove: {
           title: "ホストを削除",

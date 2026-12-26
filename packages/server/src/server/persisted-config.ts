@@ -1,3 +1,5 @@
+import { getManagedPolicy } from "./managed-policy.js";
+import { denied } from "./policy-enforcement.js";
 import { readFile } from "node:fs/promises";
 import { PluginRegistriesSchema } from "@getpaseo/protocol/plugin-registry";
 import { existsSync, readFileSync } from "node:fs";
@@ -748,12 +750,20 @@ export function getPersistedConfigValue(config: PersistedConfig, field: string):
   );
 }
 
+function checkPolicyEdit(parts: string[]) {
+  const policy = getManagedPolicy()?.rules;
+  if (policy?.providers && parts[0] === "agents" && (!parts[1] || parts[1] === "providers"))
+    throw denied("Provider configuration");
+  if (policy?.plugins && parts[0] === "plugins") throw denied("Plugin sources");
+}
+
 export function editPersistedConfig(
   paseoHome: string,
   field: string,
   edit: { value: unknown } | { unset: true },
 ): PersistedConfig {
   const parts = configPathParts(field);
+  checkPolicyEdit(parts);
   if (field === "daemon.auth" || field.startsWith("daemon.auth.")) {
     throw new Error("Use daemon set-password to change the daemon password.");
   }

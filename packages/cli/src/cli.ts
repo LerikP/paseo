@@ -22,6 +22,12 @@ interface CommandManifestEntry {
 
 const COMMAND_MANIFEST: readonly CommandManifestEntry[] = [
   {
+    name: "policy",
+    args: [],
+    description: "Validate or inspect machine policy",
+    load: async () => (await import("./commands/policy.js")).policyCommand(),
+  },
+  {
     name: "host",
     args: [],
     description: "Manage hosts connected to the selected daemon",

@@ -1,3 +1,4 @@
+import { getManagedPolicy, type Policy } from "../managed-policy.js";
 import type { Logger } from "pino";
 import { normalizeAgentModelCatalog, type ProviderOptions } from "@getpaseo/protocol/agent-types";
 import type { ProviderInstanceHooks } from "@getpaseo/plugin/server/provider";
@@ -1285,38 +1286,70 @@ export function applyPresentationEdit(
   };
 }
 
+// Supply only administrative launch settings. The mutable config and its disk writes
+// must never acquire a copy of the administrator's environment.
+function managedRegistryOptions(
+  options: BuildProviderRegistryOptions,
+  providers: NonNullable<Policy["providers"]>,
+): BuildProviderRegistryOptions {
+  return {
+    ...options,
+    runtimeSettings: undefined,
+    instanceStorage: undefined,
+    pluginProviders: undefined,
+    providerOverrides: Object.fromEntries(
+      Object.entries(providers).map(([id, { command, env, models }]) => [
+        id,
+        {
+          command,
+          env,
+          enabled: true,
+          models: models?.map((model, index) => ({
+            id: model,
+            label: model,
+            isDefault: index === 0,
+          })),
+        },
+      ]),
+    ),
+  };
+}
+
 export function buildProviderRegistry(
   logger: Logger,
-  options?: BuildProviderRegistryOptions,
+  input: BuildProviderRegistryOptions = {},
 ): Record<AgentProvider, ProviderDefinition> {
-  const runtimeSettings = options?.runtimeSettings;
-  const providerOverrides = options?.providerOverrides ?? {};
+  const policy = getManagedPolicy()?.rules.providers;
+  const options = policy ? managedRegistryOptions(input, policy) : input;
+  const runtimeSettings = options.runtimeSettings;
+  const providerOverrides = options.providerOverrides ?? {};
   const registeredBases = registerBuiltinProviders({
-    workspaceGitService: options?.workspaceGitService,
-    managedProcesses: options?.managedProcesses,
-    ompRuntime: options?.ompRuntime,
-    openCodeBridge: options?.openCodeBridge,
-    isDev: options?.isDev === true,
-    builtinInstanceHooks: options?.builtinInstanceHooks,
+    workspaceGitService: options.workspaceGitService,
+    managedProcesses: options.managedProcesses,
+    ompRuntime: options.ompRuntime,
+    openCodeBridge: options.openCodeBridge,
+    isDev: options.isDev === true,
+    builtinInstanceHooks: options.builtinInstanceHooks,
   });
 
   registerPluginProviders({
     logger,
     registeredBases,
-    pluginProviders: options?.pluginProviders ?? {},
+    pluginProviders: options.pluginProviders ?? {},
     providerOverrides,
   });
 
   const resolvedProviders = new Map<string, ResolvedProvider>();
   for (const [provider, definition] of registeredBases) {
+    if (policy && !Object.hasOwn(policy, provider)) continue;
     resolvedProviders.set(
       provider,
       resolveRegisteredProvider({
         definition,
         override: providerOverrides[provider],
         runtimeSettings: runtimeSettings?.[provider],
-        instanceStorage: options?.instanceStorage,
-        providerLabel: options?.providerLabel,
+        instanceStorage: options.instanceStorage,
+        providerLabel: options.providerLabel,
       }),
     );
   }
@@ -1325,8 +1358,8 @@ export function buildProviderRegistry(
     registeredBases,
     resolvedProviders,
     providerOverrides,
-    options?.instanceStorage,
-    options?.providerLabel,
+    options.instanceStorage,
+    options.providerLabel,
   );
 
   return Object.fromEntries(

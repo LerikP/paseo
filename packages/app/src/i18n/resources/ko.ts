@@ -4081,6 +4081,7 @@ export const ko: TranslationResources = {
           requestFailedMessage: "데몬 업데이트 실패: {{error}}",
           dialogFailedMessage: "업데이트 확인 대화 상자를 열 수 없습니다.",
         },
+        managedPolicy: "관리자가 관리하는 설정",
         dangerZone: "위험 구역",
         remove: {
           title: "호스트 제거",

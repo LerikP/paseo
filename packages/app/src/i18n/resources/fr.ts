@@ -4156,6 +4156,7 @@ export const fr: TranslationResources = {
           dialogFailedMessage:
             "Impossible d’ouvrir la boîte de dialogue de confirmation de la mise à jour.",
         },
+        managedPolicy: "Paramètres gérés par votre administrateur",
         dangerZone: "Zone dangereuse",
         remove: {
           title: "Supprimer l’hôte",

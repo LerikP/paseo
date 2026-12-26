@@ -1,3 +1,4 @@
+import { getManagedPolicy, policySummary } from "./managed-policy.js";
 import { LRUCache } from "lru-cache";
 import { createGitVcsProvider } from "./checkout/git-provider.js";
 import { bindCheckoutCommands } from "./checkout/commands.js";
@@ -3666,12 +3667,14 @@ export class VoiceAssistantWebSocketServer {
   }
 
   private buildServerInfoStatusPayload(connection: SessionConnection): ServerInfoStatusPayload {
+    const policy = policySummary(getManagedPolicy());
     const machineKind = getCachedHostMachineKind();
     const session = connection.session;
     const passwordStatus = this.passwordStore.getStatus();
     const currentAccount = this.resolveCurrentAccountPayload(connection);
     return {
       status: "server_info",
+      managedPolicy: policy,
       protocolVersion: WS_PROTOCOL_VERSION,
       serverId: this.serverId,
       hostname: getHostName(),
@@ -3790,7 +3793,7 @@ export class VoiceAssistantWebSocketServer {
         pluginSourceInstallation: true,
         pluginSourceUpdates: allowUpstreamUpdates(),
         // COMPAT(pluginRegistry): added in v0.16.0, remove gate after 2027-05-15.
-        pluginRegistry: true,
+        pluginRegistry: isPluginRegistryAvailable(policy),
         // COMPAT(pluginRegistryScorecards): added in v0.18.2, remove gate after 2027-06-01.
         pluginRegistryScorecards: true,
         pluginLogs: true,
@@ -6274,4 +6277,8 @@ function extractRequestInfoFromUnknownWsInbound(
   }
 
   return null;
+}
+
+function isPluginRegistryAvailable(policy: ServerInfoStatusPayload["managedPolicy"]): boolean {
+  return !policy?.plugins || !!policy.pluginRegistry;
 }

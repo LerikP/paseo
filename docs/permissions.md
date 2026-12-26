@@ -2,6 +2,8 @@
 
 The daemon authorizes principals with semantic permissions. RPC names and protocol namespaces are not authority.
 
+In Paseo Local, [machine policy](managed-policy.md) also limits what the daemon can run, including for the Owner.
+
 ## Model
 
 ```text

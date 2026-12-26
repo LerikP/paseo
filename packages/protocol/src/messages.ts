@@ -4752,6 +4752,21 @@ const ServerCapabilitiesFromUnknownSchema = z
 export const ServerInfoStatusPayloadSchema = z
   .object({
     status: z.literal("server_info"),
+    managedPolicy: z
+      .object({
+        version: z.number(),
+        fingerprint: z.string(),
+        source: z.string(),
+        organization: z.string().optional(),
+        reason: z.string().optional(),
+        providers: z.array(z.string()).optional(),
+        models: z.record(z.string(), z.array(z.string())).optional(),
+        plugins: z.array(z.string()).optional(),
+        mcpServers: z.number().optional(),
+        pluginRegistry: z.string().optional(),
+      })
+      .nullable()
+      .optional(),
     protocolVersion: z.number().int().optional(),
     serverId: z.string().trim().min(1),
     hostname: ServerInfoHostnameSchema.optional(),

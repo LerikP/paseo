@@ -1,3 +1,4 @@
+import { checkAgentLaunch, checkModel, denied, managedProvider } from "../policy-enforcement.js";
 import { isDeepStrictEqual } from "node:util";
 import { setImmediate } from "node:timers/promises";
 import type {
@@ -4976,6 +4977,9 @@ export class AgentManager {
     return this.runLifecycleMutation(agentId, async () => {
       const target = await this.resolveConfigTargetUnlocked(agentId, options);
       const normalizedPatch = normalizeConfigPatch(patch);
+      const provider = target.kind === "live" ? target.provider : target.record.provider;
+      if (normalizedPatch.modelId !== undefined) checkModel(provider, normalizedPatch.modelId);
+      if (normalizedPatch.options && managedProvider(provider)) throw denied("Provider options");
       if (Object.keys(normalizedPatch).length === 0) {
         return null;
       }
@@ -10272,6 +10276,8 @@ export class AgentManager {
       normalized.model = trimmed.length > 0 && trimmed !== "default" ? trimmed : undefined;
     }
 
+    const rule = managedProvider(normalized.provider);
+    if (!normalized.model && rule?.models) normalized.model = rule.models[0];
     const shouldResolveDefaultModel = options.resolveDefaultModel ?? true;
     if (shouldResolveDefaultModel && !normalized.model) {
       const defaultModelId = await this.resolveDefaultModelId(normalized);
@@ -10280,6 +10286,7 @@ export class AgentManager {
       }
     }
 
+    checkAgentLaunch(normalized);
     this.validateToolPolicyServers(normalized);
     return normalized;
   }
@@ -10504,6 +10511,8 @@ export class AgentManager {
       // launchAgent discards this open when the wrap is refused, so a running session keeps its tools.
       if (wrap) await requireLaunchWrap(client);
     }
+    const rule = managedProvider(storedConfig.provider);
+    if (rule && wrap) throw denied("Provider launch wrapper");
     const launchContext: AgentLaunchContext = {
       agentId,
       wrap,
@@ -10511,7 +10520,7 @@ export class AgentManager {
       mcpServers,
       mcpServerOwners,
       env: {
-        ...env,
+        ...(rule ? rule.env : env),
         ...agentIdentityEnv({ agentId, cwd, opening }),
       },
     };
@@ -10594,6 +10603,8 @@ export class AgentManager {
             mcpServers: { ...launchConfig.mcpServers, ...launchContext.mcpServers },
           }
         : launchConfig;
+    // Includes plugin contributions. The daemon owns the internal server added below.
+    checkAgentLaunch(merged);
     if (paseoToolsDelivery === "http" && this.mcpBaseUrl && launchContext.agentId) {
       const mcpAuthToken = this.mcpTokenRegistry.issue(launchContext.agentId);
       return withRuntimePaseoMcpServer({

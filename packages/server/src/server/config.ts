@@ -1,3 +1,4 @@
+import { getManagedPolicy } from "./managed-policy.js";
 import { configurationEnvironment } from "./config-environment.js";
 import { DEFAULT_DAEMON_PORT } from "./daemon-config-layout.js";
 import { existsSync } from "node:fs";
@@ -222,7 +223,7 @@ function parseOptionalVoiceLlmProvider(value: unknown): AgentProvider | null {
 function extractProviderOverrides(
   providers: Record<string, unknown> | undefined,
 ): Record<string, ProviderOverride> | undefined {
-  if (!providers) {
+  if (!providers || getManagedPolicy()?.rules.providers) {
     return undefined;
   }
 
@@ -690,6 +691,7 @@ export function resolveConfigFromPersisted(
   });
   const { openai, speech } = resolveSpeechConfig({ paseoHome, env, persisted });
   const voiceLlm = resolveVoiceLlmConfig(env, persisted);
+  const policy = getManagedPolicy()?.rules;
   return {
     ...settings,
     listen: resolveListenAddress(env, cli, persisted),
@@ -697,7 +699,7 @@ export function resolveConfigFromPersisted(
     desktopManaged: env.PASEO_DESKTOP_MANAGED === "1",
     worktreesRoot: resolveWorktreesRoot(paseoHome, persisted),
     pluginRegistries: persisted.pluginRegistries,
-    pluginRegistryUrl: env.PASEO_PLUGIN_REGISTRY,
+    pluginRegistryUrl: policy?.plugins ? policy.pluginRegistry : env.PASEO_PLUGIN_REGISTRY,
     mcpDebug: env.MCP_DEBUG === "1",
     isDev: resolvePaseoNodeEnv(env) === "development",
     agentStoragePath: path.join(paseoHome, "agents"),

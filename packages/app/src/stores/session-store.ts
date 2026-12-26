@@ -435,6 +435,7 @@ export interface AgentFileExplorerState {
 }
 
 export interface DaemonServerInfo {
+  managedPolicy?: ServerInfoStatusPayload["managedPolicy"];
   serverId: string;
   hostname: string | null;
   version: string | null;
@@ -455,6 +456,7 @@ export interface DaemonServerInfo {
 export function toDaemonServerInfo(serverInfo: ServerInfoStatusPayload): DaemonServerInfo {
   return {
     serverId: serverInfo.serverId,
+    managedPolicy: serverInfo.managedPolicy,
     hostname: serverInfo.hostname ?? null,
     version: serverInfo.version ?? null,
     ...(serverInfo.machineKind !== undefined ? { machineKind: serverInfo.machineKind } : {}),

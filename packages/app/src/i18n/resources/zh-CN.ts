@@ -4005,6 +4005,7 @@ export const zhCN: TranslationResources = {
           requestFailedMessage: "更新守护进程失败：{{error}}",
           dialogFailedMessage: "无法打开更新确认对话框。",
         },
+        managedPolicy: "此设置由管理员管理",
         dangerZone: "危险区域",
         remove: {
           title: "移除主机",

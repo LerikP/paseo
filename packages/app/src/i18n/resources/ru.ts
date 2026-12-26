@@ -4130,6 +4130,7 @@ export const ru: TranslationResources = {
           requestFailedMessage: "Не удалось обновить демон: {{error}}",
           dialogFailedMessage: "Не удалось открыть диалог подтверждения обновления.",
         },
+        managedPolicy: "Настройки заданы администратором",
         dangerZone: "Опасная зона",
         remove: {
           title: "Удалить хост",

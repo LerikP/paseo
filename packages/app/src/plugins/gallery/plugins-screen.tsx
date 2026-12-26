@@ -1,3 +1,4 @@
+import { ManagedPolicyNotice } from "@/components/managed-policy-notice";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ScrollView, View } from "react-native";
@@ -82,6 +83,9 @@ function HostAlerts({ gallery, installedTab }: { gallery: PluginGallery; install
   const failed = hosts.length > 1 ? hosts.filter((host) => host.state === "failed") : [];
   return (
     <>
+      {hosts.map((host) => (
+        <ManagedPolicyNotice key={host.serverId} serverId={host.serverId} section="plugins" />
+      ))}
       {installedTab
         ? hosts.map((host) => <PluginsOffAlert key={host.serverId} host={host} />)
         : null}

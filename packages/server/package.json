@@ -49,6 +49,11 @@
       "source": "./src/server/daemon-files.ts",
       "default": "./dist/server/server/daemon-files.js"
     },
+    "./managed-policy": {
+      "types": "./dist/server/server/managed-policy.d.ts",
+      "source": "./src/server/managed-policy.ts",
+      "default": "./dist/server/server/managed-policy.js"
+    },
     "./configuration": {
       "types": "./dist/server/server/config.d.ts",
       "source": "./src/server/config.ts",

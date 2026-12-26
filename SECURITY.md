@@ -6,6 +6,8 @@ Paseo Local uses `paseo-local`, `~/.paseo-local`, `127.0.0.1:6768`, a separate d
 
 This build disables mobile clients, pairing, relay, Hub, SSH hosts, public service tunnels and Expo Push. Saved settings cannot re-enable them. The upstream remote-access instructions below describe the original distribution only.
 
+For centrally managed machines, deploy a [machine policy](docs/managed-policy.md) to restrict providers, models, MCP servers and plugins across daemon homes. The local-only limits above apply even without a policy.
+
 Install new fork builds manually. Paseo does not check upstream for desktop, daemon, provider or plugin updates. The fork does not ship a usage analytics collector.
 
 Install local speech models explicitly in Voice settings. Dictation and synthesis run locally. Live conversations are disabled because they automatically forward transcripts to an agent. Sending a dictated message still shares its text with the selected agent.

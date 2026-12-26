@@ -4171,6 +4171,7 @@ export const en = {
           requestFailedMessage: "Failed to update the daemon: {{error}}",
           dialogFailedMessage: "Unable to open the update confirmation dialog.",
         },
+        managedPolicy: "Managed by your administrator",
         dangerZone: "Danger zone",
         remove: {
           title: "Remove host",

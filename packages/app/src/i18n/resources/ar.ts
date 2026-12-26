@@ -4063,6 +4063,7 @@ export const ar: TranslationResources = {
           requestFailedMessage: "Failed to update the daemon: {{error}}",
           dialogFailedMessage: "Unable to open the update confirmation dialog.",
         },
+        managedPolicy: "يدير المشرف هذه الإعدادات",
         dangerZone: "منطقة الخطر",
         remove: {
           title: "إزالة المضيف",

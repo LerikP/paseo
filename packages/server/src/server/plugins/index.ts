@@ -1,7 +1,9 @@
 import type { PluginSessionsRuntime } from "./agent-tools.js";
 import type { PluginLifecycle } from "./lifecycle/index.js";
 import path from "node:path";
-import { stat, rm } from "node:fs/promises";
+import { getManagedPolicy } from "../managed-policy.js";
+import { denied } from "../policy-enforcement.js";
+import { stat, rm, realpath } from "node:fs/promises";
 import type pino from "pino";
 import type { ProviderInstallation, ProviderRegistration } from "@getpaseo/plugin/server/provider";
 import type { HostedProviderRegistration } from "../agent/plugin-provider.js";
@@ -584,6 +586,34 @@ export class PluginService {
     }
   }
 
+  private async checkPluginSource(id: string, directory: string): Promise<void> {
+    const rules = getManagedPolicy()?.rules;
+    if (!rules?.plugins) return;
+    const rule = Object.hasOwn(rules.plugins, id) ? rules.plugins[id] : undefined;
+    if (rule && "directory" in rule) {
+      if (
+        path.resolve(directory) === rule.directory &&
+        (await realpath(directory)) === rule.directory
+      )
+        return;
+    } else if (rule && "listing" in rule) {
+      const { identity, currentRevision } = await this.requireManagedSources().describe(
+        id,
+        directory,
+      );
+      if (
+        identity.kind === "npm" &&
+        identity.pluginPath === "." &&
+        identity.registry?.id === rule.listing &&
+        identity.registry.url === rules.pluginRegistry &&
+        identity.packageName === rule.package &&
+        currentRevision === rule.version
+      )
+        return;
+    }
+    throw denied("Plugin " + id);
+  }
+
   async installDirectory(input: { path: string; id?: string }): Promise<PluginListItem> {
     return this.enqueue(async () => {
       const directory = path.resolve(input.path);
@@ -591,6 +621,12 @@ export class PluginService {
       assertPluginCompatibility({ ...manifest, version: this.daemonVersion, runtime: "daemon" });
       const pluginId = PluginIdSchema.parse(input.id ?? manifest.id);
       this.assertPluginIdNotReserved(pluginId);
+      const plugins = getManagedPolicy()?.rules.plugins;
+      if (plugins) {
+        const rule = plugins[pluginId];
+        if (!rule || !("directory" in rule)) throw denied("Directory install for " + pluginId);
+        await this.checkPluginSource(pluginId, directory);
+      }
       if (this.configStore.get().plugins?.[pluginId]) {
         throw new Error(
           `Plugin ID "${pluginId}" is already configured; choose another ID with --id`,
@@ -638,6 +674,12 @@ export class PluginService {
         await this.checkRequirements(candidate.directory);
         pluginId = PluginIdSchema.parse(input.id ?? candidate.defaultId);
         this.assertPluginIdNotReserved(pluginId);
+        const plugins = getManagedPolicy()?.rules.plugins;
+        if (plugins) {
+          const rule = plugins[pluginId];
+          if (!rule || !("listing" in rule) || candidate.record.registry?.id !== rule.listing)
+            throw denied("Registry install for " + pluginId);
+        }
         if (this.configStore.get().plugins?.[pluginId]) {
           throw new Error(
             `Plugin ID "${pluginId}" is already configured; choose another ID with --id`,
@@ -657,7 +699,8 @@ export class PluginService {
         enabled: true,
       });
       try {
-        if (this.canPublish(pluginId)) await this.startExplicit(pluginId, candidate.directory);
+        if (this.canPublish(pluginId))
+          await this.startExplicit(pluginId, candidate.directory, candidate);
         managedSources.commit(pluginId, candidate.record);
       } catch (error) {
         await this.stopPlugin(pluginId);
@@ -690,6 +733,7 @@ export class PluginService {
       const managedSources = this.requireManagedSources();
       const statuses: PluginSourceStatusItem[] = [];
       for (const [id, source] of selected) {
+        await this.checkPluginSource(id, source.path);
         statuses.push(await managedSources.status(id, source.path));
       }
       return statuses.sort((left, right) => left.id.localeCompare(right.id));
@@ -705,6 +749,7 @@ export class PluginService {
     pluginId?: string;
     target?: PluginUpdateSelection;
   }): Promise<PluginUpdatePreview[]> {
+    if (getManagedPolicy()?.rules.plugins) throw denied("Plugin updates");
     if (input.target && !input.pluginId)
       throw new Error("An explicit update target requires one plugin ID");
     const sources = this.configStore.get().plugins ?? {};
@@ -730,6 +775,7 @@ export class PluginService {
   }
 
   async applyUpdates(proposals: PluginUpdateProposal[]): Promise<PluginUpdateResult[]> {
+    if (getManagedPolicy()?.rules.plugins) throw denied("Plugin updates");
     return this.enqueue(async () => {
       const results: PluginUpdateResult[] = [];
       for (const proposal of proposals) {
@@ -750,6 +796,7 @@ export class PluginService {
   async reloadPlugin(pluginId: string): Promise<PluginListItem> {
     return this.enqueue(async () => {
       const source = this.requireEnabledSource(pluginId);
+      await this.checkPluginSource(pluginId, source.path);
       if (this.configStore.get().pluginsEnabled !== true) {
         throw new Error("Plugins are globally disabled");
       }
@@ -826,6 +873,7 @@ export class PluginService {
   }
 
   async enablePlugin(pluginId: string): Promise<PluginListItem> {
+    await this.checkPluginSource(pluginId, this.requireSource(pluginId).path);
     let required = false;
     await this.patchSource(pluginId, (source) => {
       required = source.required === true;
@@ -963,7 +1011,9 @@ export class PluginService {
   }
 
   private async startBuiltinPlugins(announceProviders: () => void): Promise<void> {
+    const approved = getManagedPolicy()?.rules.plugins;
     await this.builtinPlugins.load(async (plugin, publishTurn) => {
+      if (approved && !("builtin" in (approved[plugin.id] ?? {}))) return;
       try {
         await this.runtime.startBuiltinPlugin?.(plugin, publishTurn);
         await this.publishContributions(plugin.id, plugin.directory, announceProviders);
@@ -1026,14 +1076,21 @@ export class PluginService {
       return;
     this.errors.delete(pluginId);
     try {
+      await this.checkPluginSource(pluginId, source.path);
       await this.startPlugin(pluginId, source.path, group);
     } catch (error) {
       if (this.canPublish(pluginId)) this.recordFailure(pluginId, error);
     }
   }
 
-  private async startExplicit(pluginId: string, sourcePath: string): Promise<void> {
+  private async startExplicit(
+    pluginId: string,
+    sourcePath: string,
+    candidate?: ManagedPluginCandidate,
+  ): Promise<void> {
     try {
+      // A fresh install has already verified the reviewed artifact and has no saved record yet.
+      if (!candidate) await this.checkPluginSource(pluginId, sourcePath);
       await this.startPlugin(pluginId, sourcePath);
     } catch (error) {
       if (this.canPublish(pluginId)) {

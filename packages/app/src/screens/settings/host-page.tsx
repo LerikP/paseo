@@ -51,6 +51,7 @@ import {
 import { ProviderList, type AddProvider } from "@/provider-settings";
 import { HostUsageSection } from "@/usage";
 import { MetadataGenerationPage } from "@/screens/settings/metadata-generation-page";
+import { ManagedPolicyNotice } from "@/components/managed-policy-notice";
 import { useSessionStore } from "@/stores/session-store";
 import { settingsStyles } from "@/styles/settings";
 import type { HostProfile } from "@/types/host-connection";
@@ -291,6 +292,7 @@ export function HostToolsPage({ serverId }: { serverId: string }) {
     <View>
       {isConnected ? (
         <>
+          <ManagedPolicyNotice serverId={serverId} section="mcpServers" />
           <SettingsSection title={t("settings.host.tools.instructionsTitle")}>
             <SettingsCard>
               <AppendSystemPromptRow serverId={serverId} />
@@ -448,6 +450,7 @@ export function HostDaemonPage({ serverId }: { serverId: string }) {
       <HostStatusBadges serverId={serverId} />
       <HostConnectionError serverId={serverId} />
 
+      <ManagedPolicyNotice serverId={serverId} section="daemon" />
       {isLocalDaemon ? <LocalDaemonSection /> : null}
 
       {!isLocalDaemon ? <UpdateDaemonCard key={host.serverId} host={host} /> : null}

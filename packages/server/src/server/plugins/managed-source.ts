@@ -1,3 +1,5 @@
+import { getManagedPolicy } from "../managed-policy.js";
+import { denied } from "../policy-enforcement.js";
 import {
   PluginRegistryIdentitySchema,
   parsePluginRegistryReference,
@@ -75,6 +77,8 @@ export class ManagedPluginSources {
     paseoHome: string,
     private readonly registryOptions: RegistryOptions = {},
   ) {
+    const registry = getManagedPolicy()?.rules.pluginRegistry;
+    if (registry) this.registryOptions = { ...registryOptions, defaultUrl: registry };
     this.root = path.resolve(paseoHome, "plugins");
     this.metadataPath = path.join(this.root, "sources.json");
     this.records = existsSync(this.metadataPath)
@@ -160,6 +164,14 @@ export class ManagedPluginSources {
     target?: PluginUpdateTarget,
   ): Promise<ManagedPluginCandidate> {
     const registry = parsePluginRegistryReference(input.source, this.registryOptions.defaultUrl);
+    const policy = getManagedPolicy()?.rules;
+    const match =
+      policy?.plugins &&
+      Object.entries(policy.plugins).find(
+        ([, rule]) => "listing" in rule && rule.listing === registry?.id,
+      );
+    if (policy?.plugins && (!registry || registry.url !== policy.pluginRegistry || !match))
+      throw denied("Plugin source");
     if (registry) {
       if (input.ref)
         throw new Error(
@@ -168,9 +180,27 @@ export class ManagedPluginSources {
       if (input.pluginPath)
         throw new Error("Registry sources use their reviewed artifact path and revision");
       const resolved = await resolveRegistryPlugin(registry, this.registryOptions, true);
-      const candidate = await this.prepareInstall(resolved.input, resolved.target);
+      if (match) {
+        const [, rule] = match;
+        const artifact = resolved.artifact;
+        if (
+          !("listing" in rule) ||
+          artifact.kind !== "npm" ||
+          rule.package !== artifact.package ||
+          rule.version !== artifact.version
+        )
+          throw denied("Plugin artifact " + registry.id);
+      }
+      const candidate = await this.prepareArtifact(resolved.input, resolved.target);
       return { ...candidate, record: { ...candidate.record, registry } };
     }
+    return this.prepareArtifact(input, target);
+  }
+
+  private async prepareArtifact(
+    input: InstallInput,
+    target?: PluginUpdateTarget,
+  ): Promise<ManagedPluginCandidate> {
     const pluginPath = normalizePluginPath(input.pluginPath);
     const versionRoot = await this.createStagingRoot();
     try {
@@ -375,17 +405,30 @@ export class ManagedPluginSources {
     }
   }
 
-  listRegistry() {
-    return listRegistryPlugins(this.registryOptions);
+  async listRegistry() {
+    const rules = getManagedPolicy()?.rules;
+    if (rules?.plugins && !rules.pluginRegistry) throw denied("Plugin registry");
+    const index = await listRegistryPlugins(this.registryOptions);
+    if (!rules?.plugins) return index;
+    const listings = new Set(
+      Object.values(rules.plugins).flatMap((rule) => ("listing" in rule ? [rule.listing] : [])),
+    );
+    return { ...index, plugins: index.plugins.filter((plugin) => listings.has(plugin.id)) };
   }
 
   getRegistryPlugin(id: string) {
+    const plugins = getManagedPolicy()?.rules.plugins;
+    if (plugins && !Object.values(plugins).some((rule) => "listing" in rule && rule.listing === id))
+      throw denied("Plugin listing " + id);
     return getRegistryPlugin(id, this.registryOptions);
   }
 
   async status(pluginId: string, configuredPath: string): Promise<PluginSourceStatusItem> {
-    const preview = await this.preview(pluginId, configuredPath);
-    const installation = preview.current!;
+    // Managed plugins have a fixed source. Reading status must not query an update feed.
+    const preview = getManagedPolicy()?.rules.plugins
+      ? undefined
+      : await this.preview(pluginId, configuredPath);
+    const installation = preview?.current ?? (await this.describe(pluginId, configuredPath));
     return {
       id: pluginId,
       source: installation.identity.kind === "git" ? "git" : "directory",
@@ -395,8 +438,8 @@ export class ManagedPluginSources {
         ? {
             remote: installation.identity.remote,
             currentCommit: installation.currentRevision,
-            latestCommit: preview.target?.kind === "git" ? preview.target.commit : undefined,
-            updateAvailable: preview.outcome === "update",
+            latestCommit: preview?.target?.kind === "git" ? preview.target.commit : undefined,
+            updateAvailable: preview?.outcome === "update",
           }
         : {}),
     };
