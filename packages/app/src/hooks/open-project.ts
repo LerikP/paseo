@@ -1,4 +1,4 @@
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { ProjectAddError, type DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type {
   ProjectGithubCloneProtocol,
   ProjectAddResponse,
@@ -96,25 +96,24 @@ export async function openProjectDirectly(
     };
   }
 
-  const payload = input.vcsSelection
-    ? await input.client.addProject(trimmedPath, undefined, input.vcsSelection)
-    : await input.client.addProject(trimmedPath);
-  if (payload.error || !payload.project) {
-    return {
-      ok: false,
-      errorCode: payload.errorCode ?? null,
-      error: payload.error,
-    };
+  let project: WorkspaceProjectDescriptorPayload;
+  try {
+    ({ project } = input.vcsSelection
+      ? await input.client.addProject(trimmedPath, undefined, input.vcsSelection)
+      : await input.client.addProject(trimmedPath));
+  } catch (error) {
+    if (!(error instanceof ProjectAddError)) throw error;
+    return { ok: false, errorCode: error.errorCode, error: error.reason };
   }
 
   const registered = registerProjectDescriptor({
     serverId: normalizedServerId,
-    project: payload.project,
+    project,
     upsertProject: input.upsertProject,
     setHasHydratedWorkspaces: input.setHasHydratedWorkspaces,
   });
   return registered
-    ? { ok: true, project: payload.project }
+    ? { ok: true, project }
     : { ok: false, errorCode: null, error: "Unable to register project" };
 }
 

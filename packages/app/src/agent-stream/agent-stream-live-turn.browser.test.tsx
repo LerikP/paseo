@@ -34,6 +34,7 @@ import { APP_SETTINGS_QUERY_KEY } from "@/hooks/use-settings/storage";
 import { DEFAULT_APP_SETTINGS, type ChatDisplay } from "@/hooks/use-settings";
 import { HostRuntimeStoreProvider, type HostRuntimeStore } from "@/runtime/host-runtime";
 import { connectHostRuntime, createConnectedHostClient } from "@/test/connected-host";
+import { releasable } from "@/test/releasable";
 
 void testI18n;
 
@@ -791,6 +792,7 @@ describe("AgentStreamView optimistic steer footer geometry", () => {
     });
     let sentMessageId = "";
     const client: ComposerSendClient = {
+      isRelayed: false,
       sendAgentMessage: (_agentId, _text, options) => {
         sentMessageId = options.messageId;
         markDispatched();
@@ -1302,9 +1304,9 @@ describe("AgentStreamView history row renders", () => {
         subscriptionId,
         ready,
         subscribe: () => () => {},
-        release: async () => {
+        ...releasable(() => {
           publishAccounts = null;
-        },
+        }),
       };
     };
     hostRuntime = await connectHostRuntime({

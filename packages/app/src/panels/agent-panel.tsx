@@ -29,6 +29,7 @@ import invariant from "tiny-invariant";
 import { shallow, useShallow } from "zustand/shallow";
 import { useStoreWithEqualityFn } from "zustand/traditional";
 import { useAgentStreamTail } from "@/agent-stream/use-agent-stream-tail";
+import { useMountedAgentTimeline } from "@/timeline/use-mounted-agent-timeline";
 import {
   AgentStreamView,
   hasSynchronousInitialStreamPlacement,
@@ -42,7 +43,7 @@ import { useRetainedPanelActive } from "@/components/retained-panel";
 import { RetainedChatContent } from "./retained-chat-content";
 import { Composer } from "@/composer";
 import type { ComposerInputMode } from "@/composer/input-mode";
-import { AgentCommandsProvider } from "@/agent-commands";
+import { AgentCommandsProvider, useHandOffDraftPrompt } from "@/agent-commands";
 import {
   useComposerEditingSession,
   useComposerFullscreen,
@@ -224,6 +225,16 @@ function selectChatAgentState(
     requiresAttention: agent.requiresAttention ?? false,
     attentionReason: agent.attentionReason ?? null,
   };
+}
+
+export function useChatAgentState(serverId: string, agentId: string | undefined) {
+  // The outgoing focus cleanup writes to the store before React swaps subscriptions.
+  // Keep the old and new agent selectors' snapshots separate during that overlap.
+  return useStoreWithEqualityFn(
+    useSessionStore,
+    (state) => selectChatAgentState(state, serverId, agentId),
+    shallow,
+  );
 }
 
 function buildChatAgentFromState(
@@ -555,6 +566,7 @@ export function AgentPanelContent({
   const resolvedServerId = serverId.trim() || undefined;
   const daemons = useHosts();
   const runtimeServerId = resolvedServerId ?? "";
+  useMountedAgentTimeline(runtimeServerId, resolvedAgentId);
   const runtimeClient = useHostRuntimeClient(runtimeServerId);
   const runtimeIsConnected = useHostRuntimeIsConnected(runtimeServerId);
   const runtimeConnectionStatus = useHostRuntimeConnectionStatus(runtimeServerId);
@@ -642,9 +654,7 @@ function AgentPanelBody({
     (state) => selectAgentProjectPlacement(state, serverId, agentId),
     (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b),
   );
-  const agentState = useSessionStore(
-    useShallow((state) => selectChatAgentState(state, serverId, agentId)),
-  );
+  const agentState = useChatAgentState(serverId, agentId);
   const [lookupState, setLookupState] = useKeyedState<AgentLookupState>(
     `${serverId}:${agentId ?? ""}`,
     IDLE_AGENT_LOOKUP,
@@ -862,9 +872,7 @@ function ChatAgentContent({
     routeKey: string;
     reason: "initial-entry" | "resume";
   } | null>(null);
-  const agentState = useSessionStore(
-    useShallow((state) => selectChatAgentState(state, serverId, agentId)),
-  );
+  const agentState = useChatAgentState(serverId, agentId);
   const projectPlacement = useStoreWithEqualityFn(
     useSessionStore,
     (state) => selectAgentProjectPlacement(state, serverId, agentId),
@@ -1531,6 +1539,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
     enabled: hasAgentComposer,
     serverId,
     agentId,
+    workspace,
     editingSession: composerEditingSession,
     children: content,
   });
@@ -1601,6 +1610,7 @@ function useHistoryPresentation({
       hasDraft: draft !== null,
     });
   const onInitialHistoryVisibilityChange = useStableEvent((visible: boolean) => {
+    if (visible) switchDestination?.measure?.("listReady");
     onInitialHistoryOverlayVisibilityChange(visible);
     if (!switchDestination) return;
     const nextPresentation = resolveHistoryPresentation({
@@ -1749,12 +1759,14 @@ function wrapAgentCommandProvider({
   enabled,
   serverId,
   agentId,
+  workspace,
   editingSession,
   children,
 }: {
   enabled: boolean;
   serverId: string;
   agentId: string;
+  workspace: WorkspaceRef | null;
   editingSession: ComposerEditingSession;
   children: ReactNode;
 }) {
@@ -1762,6 +1774,7 @@ function wrapAgentCommandProvider({
     <AgentCommandsProvider
       serverId={serverId}
       agentId={agentId}
+      workspaceId={workspace?.workspaceId ?? null}
       editingSession={editingSession}
       enabled={enabled}
     >
@@ -1992,14 +2005,16 @@ function DraftComposerSection({
 }) {
   const { workspace, commands } = usePaneContext();
   const { openImportSheet, retargetCurrentTab } = commands;
+  const handOffDraftPrompt = useHandOffDraftPrompt();
   const handleCreated = useCallback(
     (agentSnapshot: Parameters<typeof normalizeAgentSnapshot>[0]) => {
       const normalized = normalizeAgentSnapshot(agentSnapshot, serverId);
       const agent = applyLegacyDaemonWorkspaceOwnership({ serverId, agent: normalized });
       getHostRuntimeStore().acceptAgentSnapshot(serverId, agent);
+      handOffDraftPrompt(agentSnapshot.id);
       retargetCurrentTab({ kind: "agent", agentId: agentSnapshot.id });
     },
-    [retargetCurrentTab, serverId],
+    [handOffDraftPrompt, retargetCurrentTab, serverId],
   );
 
   return (

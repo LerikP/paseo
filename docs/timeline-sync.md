@@ -160,8 +160,9 @@ timeline state; the response is compared with the local authoritative range firs
 
 A chat with a cached cursor asks the daemon first. The `agent.timeline.set_subscription.request`
 that attaches the chat carries its `{ epoch, seq }`, and the response answers `current` or `behind`
-per chat. The daemon attaches before it compares, so an entry committed in between arrives live or
-counts as behind. `current` means the agent is loaded, the epoch matches, and the cursor is at the
+per chat. The daemon attaches before it compares, and the client drops messages for a subscription
+until the response names it. A chat the daemon sent anything about before the response therefore
+answers `behind`, even if its cursor matched when it was compared. `current` means the agent is loaded, the epoch matches, and the cursor is at the
 head; it completes catch-up with no fetch. The response carries the agent row for each `current`
 chat, because the timeline fetch is also what refreshes that row and the replica cache stores only
 part of it. `behind`, or no entry, runs the bounded catch-up. The subscribe handler never loads an
@@ -285,8 +286,8 @@ owner wraps cached preparation, network catch-up, accepted timeline application,
 behind one interface. React supplies transport and projection operations without selecting a cache
 path or issuing a separate persistence notification.
 
-The viewed-timeline owner also owns how long a transcript stays in memory. A shown chat, a chat a
-mounted panel renders (a background tab or a retained workspace), and a chat with an unacknowledged
+The viewed-timeline owner also owns how long a transcript stays in memory. A shown chat, a chat with a
+mounted panel (a background tab or a retained workspace), and a chat with an unacknowledged
 send keep theirs. Of the other active chats, the most recently shown keep theirs, up to
 `hiddenTimelineRetentionLimit` in [`resource-budget-tables.ts`](../packages/app/src/constants/resource-budget-tables.ts),
 so switching back to one needs no fetch. A new owner over the same session, as after a connection
@@ -301,9 +302,9 @@ transcript when the chat stops being shown.
 
 A chat released for either reason leaves the opened chats. When it is shown again, it reads the
 replica cache and catches up again. A history page, live event, or cache read that arrives after the
-release is dropped. A mounted `useAgentStreamTail` reader keeps its chat's transcript, so render a
-session transcript through that hook. A surface that reads the store another way while hidden can be
-emptied by the limit.
+release is dropped. A chat panel registers itself with `useMountedAgentTimeline`, whether or not its
+history has arrived. `useAgentStreamTail` only reads, so a surface that renders a session transcript
+outside the chat panel needs both hooks, or the limit can empty it while hidden.
 
 The active-list reconciliation does not release transcripts itself. An archived agent's fresh
 history response can arrive before the active-list response that omits it, while the chat is
@@ -377,6 +378,11 @@ its completion advances `seqEnd`, followed by a merged assistant message. The ap
 `sourceSeqRanges` to replace overlapping assistant and reasoning projections before applying the
 remaining page through the existing stream reducer. It must not append full projected text to a
 live prefix.
+
+The daemon stores a compaction as two rows, `loading` and `completed`, with no shared id, so the two
+can arrive on different pages. The client joins a completion to the nearest earlier start in the same
+turn and the same contiguous loaded range. A start with no completion stays open; an interrupted or
+failed attempt never gets one.
 
 Every path that sends a message to an agent — composer send, dictation accept-and-send, queued
 send-now, and the host runtime's automatic queue drain — goes through
