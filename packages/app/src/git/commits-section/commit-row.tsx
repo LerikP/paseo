@@ -1,6 +1,7 @@
 import { memo, useCallback } from "react";
 import { Pressable, Text, View, type PressableStateCallbackType } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
+import { useSidebarSurfaceStyles } from "@/components/sidebar-surface";
 import { ThemedChevron, chevronColorMapping } from "@/git/themed-chevron";
 import type { ClassifiedCheckoutCommit } from "@/git/use-commits-query";
 import { CODE_SURFACE_DATASET } from "@/styles/code-surface";
@@ -14,22 +15,23 @@ interface CommitRowProps {
   onCommitPress?: (sha: string) => void;
 }
 
-function commitRowPressableStyle({
-  hovered,
-  pressed,
-}: PressableStateCallbackType & { hovered?: boolean }) {
-  return [styles.row, (Boolean(hovered) || pressed) && styles.rowActive];
-}
-
 export const CommitRow = memo(function CommitRow({
   commit,
   isFirst,
   isLast,
   onCommitPress,
 }: CommitRowProps) {
+  const surfaceStyles = useSidebarSurfaceStyles();
   const handlePress = useCallback(() => {
     onCommitPress?.(commit.sha);
   }, [commit.sha, onCommitPress]);
+  const rowStyle = useCallback(
+    ({ hovered, pressed }: PressableStateCallbackType & { hovered?: boolean }) => [
+      styles.row,
+      (Boolean(hovered) || pressed) && surfaceStyles.hover,
+    ],
+    [surfaceStyles.hover],
+  );
 
   const contents = (
     <>
@@ -58,12 +60,7 @@ export const CommitRow = memo(function CommitRow({
       </View>
     );
   return (
-    <Pressable
-      accessibilityRole="button"
-      testID={testID}
-      onPress={handlePress}
-      style={commitRowPressableStyle}
-    >
+    <Pressable accessibilityRole="button" testID={testID} onPress={handlePress} style={rowStyle}>
       {contents}
     </Pressable>
   );
@@ -82,9 +79,6 @@ const styles = StyleSheet.create((theme) => ({
     paddingLeft: theme.spacing[2],
     paddingRight: theme.spacing[2],
     paddingVertical: theme.spacing[1],
-  },
-  rowActive: {
-    backgroundColor: theme.colors.surfaceSidebarHover,
   },
   commitDetails: {
     flex: 1,

@@ -1,5 +1,6 @@
 import { useState, useCallback, useMemo } from "react";
-import { useQuery, type QueryClient } from "@tanstack/react-query";
+import type { QueryClient } from "@tanstack/react-query";
+import { useHostQuery } from "@/data/host-query";
 import { useTranslation } from "react-i18next";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { ComboboxOption } from "@/components/ui/combobox";
@@ -57,21 +58,27 @@ export function useBranchSwitcher({
     [client, workspaceDirectory],
   );
 
-  const branchSuggestionsQuery = useQuery({
+  const branchSuggestionsQuery = useHostQuery({
+    serverId: normalizedServerId,
     queryKey: ["branchSuggestions", normalizedServerId, normalizedWorkspaceId],
-    queryFn: async () => {
-      if (!operations) {
+    read: async (hostClient) => {
+      if (!workspaceDirectory) {
         throw new Error(t("common.errors.daemonClientUnavailable"));
       }
-      const payload = await operations.getBranchSuggestions(200);
+      const payload = await createBranchSwitcherOperations(
+        hostClient,
+        workspaceDirectory,
+      ).getBranchSuggestions(200);
       if (payload.error) {
         throw new Error(payload.error);
       }
       return payload.branches ?? [];
     },
     enabled: isOpen && canSwitchBranch && Boolean(operations) && isConnected,
+    dataShape: "value",
+    staleTimeMs: 15_000,
+    refetchOnMount: false,
     retry: false,
-    staleTime: 15_000,
   });
 
   const branchOptions = useMemo<ComboboxOption[]>(() => {

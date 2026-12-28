@@ -105,7 +105,6 @@ function applyCliFlagOverrides(config: ReturnType<typeof loadConfig>): void {
   }
   if (process.argv.includes("--no-relay")) {
     config.relayEnabled = false;
-    config.relayEnabledMutable = false;
     cli.relayEnabled = false;
     override("daemon.relay.enabled");
   }

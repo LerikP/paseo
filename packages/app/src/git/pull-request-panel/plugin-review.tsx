@@ -4,7 +4,7 @@ import { StyleSheet } from "react-native-unistyles";
 import MessageSquarePlus from "lucide-react-native/icons/message-square-plus";
 import ChevronDown from "lucide-react-native/icons/chevron-down";
 import { useTranslation } from "react-i18next";
-import { useFetchQuery, useFetchInfiniteQuery } from "@/data/query";
+import { useLocalQuery, useFetchInfiniteQuery } from "@/data/query";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ForgeReviewAction, ForgeDiscussionPage } from "@getpaseo/protocol/messages";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
@@ -188,7 +188,7 @@ function CheckDetails({ checkRunId }: { checkRunId: number }) {
   const client = useHostRuntimeClient(target.serverId);
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const query = useFetchQuery({
+  const query = useLocalQuery({
     dataShape: "value",
     staleTimeMs: 0,
     queryKey: [

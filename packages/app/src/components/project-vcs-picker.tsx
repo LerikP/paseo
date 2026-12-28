@@ -2,7 +2,7 @@ import { useTranslation } from "react-i18next";
 import { useCallback, useMemo, useState } from "react";
 import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
-import { useFetchQuery } from "@/data/query";
+import { useLocalQuery } from "@/data/query";
 import { useMutation } from "@tanstack/react-query";
 import { FormTextInput, Field } from "@/components/ui/form-field";
 import { SelectField } from "@/components/ui/select-field";
@@ -28,7 +28,7 @@ interface FieldsProps {
 function useVcsOptions(serverId: string, projectId?: string) {
   const available = useHostFeature(serverId, "projectVcsSelection");
   const client = useHostRuntimeClient(serverId);
-  const query = useFetchQuery({
+  const query = useLocalQuery({
     dataShape: "value",
     staleTimeMs: 0,
     queryKey: ["project-vcs", serverId, projectId ?? null],

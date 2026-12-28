@@ -481,7 +481,9 @@ export interface PluginPaseoSessionHost {
     caller: PluginScopedSessionIdentity,
     socket: PluginSessionSocket,
   ): Promise<{ closed: Promise<void> }>;
-  sendPluginNotification(notification: ValidatedPluginNotification): PluginNotificationDelivery;
+  sendPluginNotification(
+    notification: ValidatedPluginNotification,
+  ): Promise<PluginNotificationDelivery>;
 }
 
 function resolveWorkerUrl(): URL {
@@ -607,7 +609,8 @@ export class PluginRuntime {
     this.launchSlots = dependencies.launchSlots ?? pLimit(DEFAULT_LAUNCH_CONCURRENCY);
     this.sessionHost = dependencies.sessionHost ?? null;
     this.notifications = new PluginNotificationDispatcher({
-      deliver: (notification) => this.requireSessionHost().sendPluginNotification(notification),
+      deliver: async (notification) =>
+        this.requireSessionHost().sendPluginNotification(notification),
     });
     this.sessionAttachments = new SessionAttachments(
       {

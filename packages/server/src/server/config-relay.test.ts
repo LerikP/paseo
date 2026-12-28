@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 
-import { loadConfig, resolveConfigFromPersisted } from "./config.js";
+import { loadConfig, resolveConfigFromPersisted, resolveRelayLaunchSources } from "./config.js";
 
 const roots: string[] = [];
 
@@ -33,7 +33,7 @@ describe("daemon relay config", () => {
     });
     const config = loadConfig(home, { env: {} });
     expect(config.relayEnabled).toBe(false);
-    expect(config.relayEnabledMutable).toBe(false);
+    expect(resolveRelayLaunchSources({})).toEqual({});
     expect(loadConfig(home, { env: {}, cli: { relayEnabled: true } }).relayEnabled).toBe(false);
   });
 
@@ -77,7 +77,9 @@ describe("daemon relay config", () => {
     });
     const config = loadConfig(home, { env: { PASEO_RELAY_ENABLED: "true" } });
     expect(config.relayEnabled).toBe(false);
-    expect(config.relayEnabledMutable).toBe(false);
+    expect(resolveRelayLaunchSources({ PASEO_RELAY_ENABLED: "true" })).toEqual({
+      enabled: "PASEO_RELAY_ENABLED",
+    });
   });
 
   test.each(["", "treu"])("keeps relay locked for invalid override %j", async (value) => {
@@ -87,7 +89,66 @@ describe("daemon relay config", () => {
     });
     const config = loadConfig(home, { env: { PASEO_RELAY_ENABLED: value } });
     expect(config.relayEnabled).toBe(false);
-    expect(config.relayEnabledMutable).toBe(false);
+    expect(resolveRelayLaunchSources({ PASEO_RELAY_ENABLED: value })).toEqual({});
+  });
+
+  test("a command line flag is named ahead of the environment variable it overrides", () => {
+    const env = { PASEO_RELAY_ENABLED: "true", PASEO_RELAY_USE_TLS: "false" };
+    expect(resolveRelayLaunchSources(env, { relayEnabled: false, relayUseTls: true })).toEqual({
+      enabled: "--no-relay",
+      useTls: "--relay-use-tls",
+    });
+    expect(resolveRelayLaunchSources({}, { relayEnabled: true })).toEqual({ enabled: "--relay" });
+  });
+
+  test("names every relay address override", () => {
+    expect(
+      resolveRelayLaunchSources({
+        PASEO_RELAY_ENDPOINT: "relay.example.com",
+        PASEO_RELAY_USE_TLS: "true",
+        PASEO_RELAY_PUBLIC_ENDPOINT: "public.example.com",
+        PASEO_RELAY_PUBLIC_USE_TLS: "true",
+      }),
+    ).toEqual({
+      endpoint: "PASEO_RELAY_ENDPOINT",
+      useTls: "PASEO_RELAY_USE_TLS",
+      publicEndpoint: "PASEO_RELAY_PUBLIC_ENDPOINT",
+      publicUseTls: "PASEO_RELAY_PUBLIC_USE_TLS",
+    });
+  });
+
+  test.each([
+    ["relay.example.com:443", { relayEndpoint: "relay.example.com:443", relayUseTls: true }],
+    ["relay.example.com", { relayEndpoint: "relay.example.com:443", relayUseTls: true }],
+    [
+      "wss://relay.example.com:8443/ws",
+      { relayEndpoint: "relay.example.com:8443", relayUseTls: true },
+    ],
+    ["ws://relay.example.com", { relayEndpoint: "relay.example.com:80", relayUseTls: false }],
+    ["192.168.1.20:8080", { relayEndpoint: "192.168.1.20:8080", relayUseTls: false }],
+  ])("infers TLS for %j from config.json and from the environment", async (endpoint, expected) => {
+    const saved = await createPaseoHome({ version: 1, daemon: { relay: { endpoint } } });
+    expect(loadConfig(saved, { env: {} })).toMatchObject(expected);
+
+    const empty = await createPaseoHome({ version: 1 });
+    expect(loadConfig(empty, { env: { PASEO_RELAY_ENDPOINT: endpoint } })).toMatchObject(expected);
+  });
+
+  test("a saved useTls: false keeps port 443 without TLS", async () => {
+    const home = await createPaseoHome({
+      version: 1,
+      daemon: { relay: { endpoint: "relay.example.com:443", useTls: false } },
+    });
+    expect(loadConfig(home, { env: {} }).relayUseTls).toBe(false);
+  });
+
+  test("rejects an unusable relay address from the environment by name", async () => {
+    const home = await createPaseoHome({ version: 1 });
+    expect(() =>
+      loadConfig(home, { env: { PASEO_RELAY_ENDPOINT: "relay.example.com:99999" } }),
+    ).toThrow(
+      'Invalid PASEO_RELAY_ENDPOINT value "relay.example.com:99999". Port must be between 1 and 65535.',
+    );
   });
 
   test("loads relay TLS from env, persisted config, and hosted relay fallback", async () => {

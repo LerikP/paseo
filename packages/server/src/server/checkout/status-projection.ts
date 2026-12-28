@@ -18,6 +18,19 @@ type CheckoutPrStatusWireStatus = Omit<CheckoutPrStatusPayloadStatus, "forge"> &
   forge?: string;
 };
 
+const SHORT_SHA_LENGTH = 7;
+
+function projectHeadConflictsAndFetch({ git, fetchState }: WorkspaceGitLocalSnapshot) {
+  const { headSha, conflictedCount } = git;
+  return {
+    headShortSha: headSha?.slice(0, SHORT_SHA_LENGTH) ?? null,
+    ...(conflictedCount === undefined
+      ? {}
+      : { hasConflicts: conflictedCount > 0, conflictedCount }),
+    ...(fetchState ? { fetchState } : {}),
+  };
+}
+
 export function buildCheckoutStatusPayloadFromSnapshot({
   cwd,
   requestId,
@@ -66,6 +79,7 @@ export function buildCheckoutStatusPayloadFromSnapshot({
       worktreeRelativeCwd: snapshot.git.worktreeRelativeCwd,
       currentBranch: snapshot.git.currentBranch ?? null,
       isDirty: snapshot.git.isDirty,
+      ...projectHeadConflictsAndFetch(snapshot),
       baseRef: snapshot.git.baseRef,
       baseRefExact: snapshot.git.baseRefExact,
       comparisonBaseRef: snapshot.git.comparisonBaseRef,
@@ -96,6 +110,7 @@ export function buildCheckoutStatusPayloadFromSnapshot({
     worktreeRelativeCwd: snapshot.git.worktreeRelativeCwd,
     currentBranch: snapshot.git.currentBranch ?? null,
     isDirty: snapshot.git.isDirty,
+    ...projectHeadConflictsAndFetch(snapshot),
     baseRef: snapshot.git.baseRef ?? null,
     baseRefExact: snapshot.git.baseRefExact,
     comparisonBaseRef: snapshot.git.comparisonBaseRef,

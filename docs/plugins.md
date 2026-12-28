@@ -1,127 +1,42 @@
 # Plugins
 
-Local plugins contribute daemon RPCs, native app surfaces, workspace panels, Command Center items,
-keyboard shortcuts, client slash commands, timeline items, notifications, header buttons, composer pills, app themes, composer attachment sources, and settings screens.
-Paseo executes `index.server.ts` in a subprocess and `index.client.tsx` in every connected app.
+The author contract lives in the [plugin API reference](../public-docs/reference/plugins.md). This page holds the rules for changing the plugin host.
 
-> **Trust every plugin you add.** `paseo plugin add` and `paseo plugin install` mean “I trust this codebase.” Plugins are unsandboxed: server code and preparation commands run with the daemon user's access on the daemon host, and client contributions run inside Paseo. The repository's dependencies and future updates are part of that trust decision. With `--host`, preparation runs on that remote daemon host.
+Plugins are trusted, unsandboxed code. Server code runs with the daemon user's access, and client code runs inside the app. Never enable plugins for a user without their explicit permission.
 
-## Install a directory source
+## Ownership
 
-Create a typecheckable plugin project, install its development dependencies, then install it into
-the daemon. `init` only writes the project files; it does not run the package manager.
+The host owns the workflow. The plugin owns its contribution.
 
-```bash
-paseo plugin init /absolute/path/to/my-plugin
-# Or add --server-only for a daemon-only plugin without client UI or React dependencies.
-cd /absolute/path/to/my-plugin
-npm install
-npm run typecheck
-paseo plugin install /absolute/path/to/my-plugin
-paseo plugin install /absolute/path/to/my-plugin --id another-runtime-id
-paseo plugin ls
-```
+- Layout and router mechanics never enter SDK types. Expose behavior through a facade over the module that owns it.
+- To add a composer or New workspace capability, extend the owning model. Never branch on the kind of composer in the host.
+- Built-in and plugin file panels share one path for reading, watching and writing. Fix it there. Do not add a host-side loading gate for one panel.
 
-The daemon stores directory sources under the root `plugins` object:
+## SDK import boundaries
 
-```json
-{
-  "pluginsEnabled": true,
-  "plugins": {
-    "my-plugin": {
-      "source": "directory",
-      "path": "/absolute/path/to/my-plugin",
-      "enabled": true,
-      "required": true
-    }
-  }
-}
-```
+Classify every SDK export as shared, server or client before you add it.
 
-Installed plugins are disabled unless `pluginsEnabled` is `true`. Built-in plugins remain active.
-Changing that root field is runtime-safe: run `paseo reload` after editing `config.json`. Enabling
-starts every configured, enabled plugin, while disabling tears them down without restarting the
-daemon unless an enabled plugin is marked `required: true`. Plugin source entries remain
-lifecycle-owned and do not reload from manual config edits.
+- The package root is shared: plain data, Zod schemas and functions that run in both runtimes.
+- Server entry points live under `server/`. Client entry points live under `client/`. Neither side imports the other.
+- A type-only import is still a dependency. Shared types cannot refer to React, hooks, Node APIs or server contexts.
+- Re-exports follow the same rules. Tree shaking does not create a boundary.
+- React and client hooks are never reachable from the root or a server entry. Node and platform code is never reachable from the root.
+- A forbidden import fails compilation. Never replace it with an empty stub.
 
-At daemon startup and on global enable, plugins start concurrently and publish in a fixed order:
-built-ins in their listed order, then configured plugins in `config.json` order. A duplicate
-provider, usage source, tunnel provider or authentication source ID goes to the plugin published
-first, so do not rely on another plugin's contributions existing while yours initializes.
+When an author-facing import changes, update the public reference, migration guide, scaffold and examples. Keep the package export map and the host-provided module maps consistent.
 
-Setting `required: true` on an enabled plugin makes it a hard dependency of the daemon. During
-startup, `scheduleService.recover()` runs before plugins so downtime recovery keeps its cutoff,
-`pluginRuntime.start()` starts plugins before `scheduleService.start()`, `restartRecovery`, and
-client connections, and startup fails closed if `pluginsEnabled` is not `true` or any enabled
-required plugin fails to start. If a running required plugin exits unexpectedly, the daemon sends
-`paseo:fatal` to the supervisor and shuts down with a non-zero exit code without restarting,
-closing active agents and terminals. Reloading a required plugin validates and compiles from disk
-before stopping the running subprocess, and fails closed if restarting still fails. Disabling or
-removing a required plugin clears `required` intentionally without crashing the daemon. Use
-`paseo plugin require <id>` and `paseo plugin unrequire <id>` (with `--offline` when the daemon is
-stopped) or edit `config.json` to change this flag.
+## Lifecycle
 
-The directory contains a manifest declaring identity and Paseo requirements, one optional entry per runtime, runtime-owned
-directories, and local typechecking support. At least one entry is required.
-
-```text
-my-plugin/
-  paseo-plugin.json
-  package.json
-  tsconfig.json
-  index.client.tsx
-  index.server.ts
-  client/greeting.tsx
-  server/greeting.ts
-  shared/greeting.ts
-```
-
-The generated `package.json` installs `@getpaseo/plugin` and the other host modules as development
-dependencies for local typechecking and tests. Paseo compiles TypeScript and TSX and supplies the
-runtime modules, so consumers do not install these packages when adding the plugin.
-
-```json
-{
-  "id": "my-plugin",
-  "requirements": { "paseo": ">=0.8.0" }
-}
-```
-
-Declare the supported Paseo range and keep it current when adopting newer APIs. See the
-[requirements contract](../public-docs/reference/plugins.md#requirements), including legacy
-manifests and prerelease matching.
-
-The config key is the runtime plugin ID. The manifest ID is the default selected during install;
-`--id` overrides it. Existing configuration is not renamed when the manifest changes, and the
-runtime does not compare the two IDs. The same directory can be installed under several config
-keys.
-
-Never enable plugins on a user's behalf without explicit permission. Before asking, check the
-target daemon's current `pluginsEnabled` value. State that plugins are trusted, unsandboxed code:
-backend code can access the daemon machine, while client contributions run inside the Paseo app.
-
-Source changes are explicit. Run `paseo plugin reload <id>` to stop and fully tear down the old
-plugin before compiling and starting from disk. A failed reload stays failed; Paseo does not restore
-the old code. Use `enable`, `disable`, and `remove` to manage one plugin. Removing a directory source
-never deletes it. The global `pluginsEnabled` switch remains available.
-
-## Client translations
-
-Plugin runtime translations follow the connected app, so never send a daemon locale through RPCs or add plugin resources to the app catalog. The installation owns the translation engine; native portal bridges must carry it alongside RPC and client-state contexts. Keep host label resolution at presentation time so language changes preserve the installation lifetime.
-
-The author contract is in [runtime translations](../public-docs/reference/plugins.md#runtime-translations).
+- Emit hooks from the module that owns the operation, never from a client subscription.
+- History replay must not fire live hooks.
+- Never await a notification inside an agent mutation. The handler can prompt that agent or answer its permission, which deadlocks.
+- The same applies inside an agent's lifecycle lane. An `agent.open.before` hook that awaits a write to the agent being opened waits on itself.
 
 ## Built-in plugins
 
-Built-in plugins ship from `plugins/<id>/`, with `paseo-plugin.json`, `index.server.ts`,
-`server/`, and optional client entry and icon. Add the plugin ID to `builtinPlugins` in
-`packages/server/src/server/plugins/builtin/index.ts`; the workspace, build, and CI
-checks cover that registry. Unlisted directories do not load.
+A built-in can import only host modules and Node built-ins. It ships outside the desktop app archive, where no npm dependency resolves. The dist build test cannot catch this, because it resolves through the repository's `node_modules`.
 
-The server build compiles each listed built-in into `paseo-plugin.bundles.json` beside its
-manifest, and a daemon that finds the file runs it without starting the compiler. A source
-checkout has no such file, so it compiles at startup. An invalid bundle file fails that built-in
-instead of falling back to the source.
+## Provider protocol
 
 The `worktree-include` built-in copies gitignored files selected by
 [`.worktreeinclude`](../public-docs/worktrees.md#copy-local-files-with-worktreeinclude)

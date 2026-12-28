@@ -53,7 +53,7 @@ export function WorkspaceShell({
   const explorerSidebarPaneId = useWorkspaceLayoutStore((state) =>
     selectExplorerSidebarPaneId(state, workspace.key),
   );
-  const { gate, layoutTabs, showPullRequest, isTerminalCreateActive } = screen;
+  const { gate, layoutTabs, showPullRequest } = screen;
   const { supportsChanges } = screen.headerFields;
   const showCreateBrowserTab = commands.create.isBrowserSupported();
   const launcher = useMemo<NewTabLauncher>(
@@ -61,10 +61,9 @@ export function WorkspaceShell({
       showChanges: supportsChanges,
       showPullRequest,
       showBrowser: showCreateBrowserTab,
-      terminalDisabled: isTerminalCreateActive,
       launch: commands.create.launch,
     }),
-    [commands, isTerminalCreateActive, showPullRequest, supportsChanges, showCreateBrowserTab],
+    [commands, showPullRequest, supportsChanges, showCreateBrowserTab],
   );
   // Named by slot: a rebound screen keeps its composer mounted, and the panels it anchored there.
   const portalHostName = `${FLOATING_PANEL_PORTAL_HOST_PREFIX}:${slotKey}`;
@@ -114,6 +113,6 @@ export function WorkspaceShell({
 const styles = StyleSheet.create((theme) => ({
   container: {
     flex: 1,
-    backgroundColor: theme.colors.surfaceWorkspace,
+    backgroundColor: theme.colors.surface0,
   },
 }));

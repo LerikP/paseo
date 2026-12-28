@@ -238,6 +238,7 @@ export function createDaemonListeners(options: {
   http: HttpServer;
   listen: string;
   overridden: boolean;
+  overrideSource?: string;
   retryMs?: number;
   getMain: () => ListenTarget | null;
   getTailscaleNetwork?: () => TailscaleNetwork;
@@ -246,6 +247,7 @@ export function createDaemonListeners(options: {
     http,
     listen,
     overridden,
+    overrideSource,
     retryMs,
     getMain,
     getTailscaleNetwork = inspectTailscaleNetwork,
@@ -281,6 +283,7 @@ export function createDaemonListeners(options: {
     let lockedBy: "main" | "launch" | undefined;
     if (mainEndpoint || main?.type !== "tcp") lockedBy = "main";
     if (overridden) lockedBy = "launch";
+    const lockedBySource = lockedBy === "launch" ? overrideSource : undefined;
     return {
       main,
       network,
@@ -290,6 +293,7 @@ export function createDaemonListeners(options: {
         address,
         state,
         ...(lockedBy ? { lockedBy } : {}),
+        ...(lockedBySource ? { lockedBySource } : {}),
         ...(main && main.type !== "tcp" ? { mainIsSocket: true as const } : {}),
       },
       extraListeners,

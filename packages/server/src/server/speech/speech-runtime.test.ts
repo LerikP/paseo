@@ -17,24 +17,6 @@ vi.mock("./providers/local/runtime.js", () => ({
   initializeLocalSpeechServices: initializeLocalSpeechServicesMock,
 }));
 
-vi.mock("./providers/openai/runtime.js", () => ({
-  getOpenAiSpeechAvailability: () => ({ configured: false }),
-  initializeOpenAiSpeechServices: (args: {
-    existing: {
-      turnDetectionService: TurnDetectionProvider | null;
-      sttService: SpeechToTextProvider | null;
-      ttsService: TextToSpeechProvider | null;
-      dictationSttService: SpeechToTextProvider | null;
-    };
-  }) => ({
-    turnDetectionService: args.existing.turnDetectionService,
-    sttService: args.existing.sttService,
-    ttsService: args.existing.ttsService,
-    dictationSttService: args.existing.dictationSttService,
-  }),
-  validateOpenAiCredentialRequirements: () => {},
-}));
-
 vi.mock("./providers/local/sherpa/model-downloader.js", () => ({
   ensureSherpaOnnxModel: ensureSherpaOnnxModelMock,
   isSherpaOnnxModelInstalled: vi.fn(async () => false),
@@ -100,7 +82,6 @@ describe("createSpeechService readiness", () => {
       sttService: null,
       ttsService: null,
       dictationSttService: dictationStt,
-      localVoiceTtsProvider: null,
       localModelConfig: null,
       availability: {
         configured: false,
@@ -140,7 +121,6 @@ describe("createSpeechService readiness", () => {
       sttService: voiceStt,
       ttsService: voiceTts,
       dictationSttService: null,
-      localVoiceTtsProvider: voiceTts,
       localModelConfig: null,
       availability: {
         configured: false,
@@ -181,7 +161,6 @@ describe("createSpeechService readiness", () => {
       sttService: null,
       ttsService: null,
       dictationSttService: null,
-      localVoiceTtsProvider: null,
       localModelConfig: {
         modelsDir: "/tmp/missing-local-speech-models",
         defaultModelIds: ["parakeet-tdt-0.6b-v2-int8"],
@@ -237,7 +216,6 @@ describe("createSpeechService settings changes", () => {
       sttService: null,
       ttsService: null,
       dictationSttService: input.dictationStt,
-      localVoiceTtsProvider: null,
       localModelConfig: {
         modelsDir: "/tmp/missing-local-speech-models",
         defaultModelIds: input.defaultModelIds,

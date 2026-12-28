@@ -46,11 +46,16 @@ export function createGitVcsProvider(
       readGitCommitFile({ cwd, sha, path, signal }),
     discard: (cwd, paths) => discardChanges(cwd, paths, context),
     setStaged: (cwd, paths, staged) => setCheckoutPathsStaged(cwd, paths, staged, context),
-    commit: (cwd, options) => commitChanges(cwd, options, context),
-    push: (cwd) => pushCurrentBranch(cwd, undefined, context),
-    pull: (cwd) => pullCurrentBranch(cwd, undefined, context),
-  } satisfies VcsProviderRegistration;
-  return { ...registration, openComparison: listComparison };
+  } satisfies Omit<VcsProviderRegistration, "commit" | "push" | "pull">;
+  return {
+    ...registration,
+    commit: (cwd: string, options: { message: string; addAll: boolean }) =>
+      commitChanges(cwd, options, context),
+    push: (cwd: string, options?: { forceWithLease?: boolean }) =>
+      pushCurrentBranch(cwd, options, context),
+    pull: (cwd: string, options?: { rebase?: boolean }) => pullCurrentBranch(cwd, options, context),
+    openComparison: listComparison,
+  };
 }
 
 async function readGitDiff(cwd: string, comparison: VcsComparison) {
